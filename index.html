@@ -155,6 +155,7 @@ body.has-timerbar .toast{bottom:calc(128px + env(safe-area-inset-bottom,0px))}
 
 <div class="sheet" id="sheet" hidden></div>
 <div class="sheet" id="split" hidden></div>
+<div class="sheet" id="extra" hidden role="dialog" aria-modal="true" aria-label="Apuntar estudio extra"></div>
 <div class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-label="Detalle del concepto"></div>
 <div id="timerbar" hidden></div>
 <div class="toast" id="toast" hidden></div>
@@ -283,9 +284,9 @@ function buildPlan(){
 /* ---------- registrar estudio ---------- */
 /* Registra h horas de estudio hoy. Se puede llamar varias veces: el tiempo se acumula. */
 let logOpen=null, logVal=0;
-function markDone(sid,h,first){
+function markDone(sid,h,first,day){
   h=Math.round((+h||0)*60)/60;if(h<=0)return;
-  const s=findS(sid), t=today();let left=h;const d=[];
+  const s=findS(sid), t=day||today();let left=h;const d=[];
   if(first&&first!=='__rev'){const tp=s.topics.find(x=>x.id===first);if(tp){const r=Math.max(0,(+tp.hours||0)-(+tp.studied||0));const a=Math.min(r,left);if(a>0){tp.studied=(+tp.studied||0)+a;d.push([tp.id,a]);left-=a}}}
   if(first==='__rev'&&!s.noReview&&left>1e-6){const r=Math.max(0,reviewHours(s)-(+s.reviewStudied||0));const a=Math.min(r,left);if(a>0){s.reviewStudied=(+s.reviewStudied||0)+a;d.push(['__rev',a]);left-=a}}
   if(left>1e-6)for(const tp of s.topics){const r=Math.max(0,(+tp.hours||0)-(+tp.studied||0));if(r<=0)continue;const a=Math.min(r,left);tp.studied=(+tp.studied||0)+a;d.push([tp.id,a]);left-=a;if(left<=1e-6)break}
@@ -368,13 +369,13 @@ function timerStart(sid,unit,goalH,uname){
   const T=state.timer;
   if(T&&!sameT(T,sid,unit)){const ms=tElapsed();state.timer=null;if(ms>=60e3)markDone(T.sid,ms/3600e3,T.unit)}
   if(sameT(state.timer,sid,unit)){state.timer.start=Date.now()}
-  else state.timer={sid,unit:unit||null,uname:uname||'',start:Date.now(),acc:0,goalH:goalH!=null&&!isNaN(goalH)?goalH:todayLeft(sid),notified:false};
+  else state.timer={sid,unit:unit||null,uname:uname||'',day:today(),start:Date.now(),acc:0,goalH:goalH!=null&&!isNaN(goalH)?goalH:todayLeft(sid),notified:false};
   writeNow();askNotify().then(timerNotify);scheduleGoal();render();
 }
 function timerPause(){const T=state.timer;if(!T||!T.start)return;T.acc=tElapsed();T.start=null;clearTimeout(goalT);writeNow();timerNotify();render()}
 function timerStop(){
   const T=state.timer;if(!T)return;tAdj=null;
-  if(T.unit==='__extra'){const ms=tElapsed();if(ms>=60e3){state.timer=null;clearTimeout(goalT);writeNow();clearNotify();markDone(T.sid,ms/3600e3);const L=state.log[today()]?.[T.sid];if(L){L.extra=(L.extra||0)+Math.round(ms/60e3)/60;save()}toast('Estudio extra: +'+fmtH(Math.round(ms/60e3)/60)+' en '+findS(T.sid).name);render();return}}const ms=tElapsed();state.timer=null;clearTimeout(goalT);writeNow();clearNotify();
+  if(T.unit==='__extra'){const ms=tElapsed();if(ms>=60e3){if(T.start){T.acc=ms;T.start=null;clearTimeout(goalT);writeNow();timerNotify()}openExtra({sid:T.sid,min:Math.round(ms/60e3),day:T.day||today(),fromTimer:true});return}}
   if(ms<60e3){toast('Menos de 1 minuto: no se registra');render();return}
   markDone(T.sid,ms/3600e3,T.unit);
 }
@@ -541,7 +542,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.19.0';
+const APP_VERSION='1.20.0';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -820,7 +821,8 @@ function vHoy(){
   if(ne)h+=`<div class="card" style="flex-direction:row;align-items:center;gap:12px"><span class="dot" style="background:${ne.color}"></span><div style="flex:1;min-width:0"><div class="eyebrow">Próximo examen</div><strong>${tx(ne.name)}</strong> <span class="muted">· ${esc(fmtDate(ne.exam))}${ne.time?' · '+esc(ne.time):''}</span></div><span class="chip exam">${until(ne.exam)}</span></div>`;
   h+=warnBox(unmet);
   const pendingToday=items.some(it=>Math.max(0,it.h-(tl[it.sid]?.h||0))>=0.01);
-  if(!pendingToday)h+=extraBlock(t);
+  const exRun=state.timer?.unit==='__extra';
+  if(!pendingToday)h+=extraBlock(t);else if(exRun)h+=extraBlock(t,true);
   if(items.length){h+=`<section class="stack"><h2>Sesiones de hoy</h2>`;
     for(const it of items){const s=findS(it.sid);const dH=tl[it.sid]?.h||0;const left=Math.max(0,it.h-dH);const isDone=left<0.01;
       const tps=isDone?[]:topicsSlice(s,0,left,true);
@@ -839,15 +841,62 @@ function vHoy(){
         :!isDone?`<div class="row">${dH>0?`<button class="ghost" data-undo="${s.id}">Deshacer</button>`:''}${state.timer?.sid===s.id?`<button data-tadj style="flex:1">Corregir temporizador</button>`:`<button data-logopen="${s.id}" data-h="${left}" style="flex:1">Registrar tiempo</button>`}<button class="primary" data-done="${s.id}" data-h="${left}" style="flex:1">${dH>0?'Completar':'Hecho'}</button></div>`:''}
       </article>`}
     h+=`</section>`}
+  if(extraCands(t).length)h+=`<button class="ghost" data-exopen style="align-self:flex-start;text-decoration:underline">＋ Apuntar estudio extra a mano</button>`;
   return h+saveNote();
 }
+/* ---------- apuntar estudio extra: asignatura, minutos, día y concepto ----------
+   El tiempo se apunta en el concepto que elijas y en el día en que lo hiciste, para que no
+   descuente lo que te toca hoy ni se vaya a otros temas. */
+let exD=null;
+function openExtra(o){
+  const cand=extraCands(today()).concat(o.sid&&!extraCands(today()).some(x=>x.id===o.sid)?[findS(o.sid)].filter(Boolean):[]);
+  if(!cand.length){toast('No hay asignaturas con examen pendiente');return}
+  const sid=o.sid||cand[0].id;
+  exD={sid,min:o.min||'',day:o.day||today(),tid:o.tid||firstPending(findS(sid)),fromTimer:!!o.fromTimer};
+  renderExtra();
+}
+const firstPending=s=>s?.topics.find(t=>(+t.hours||0)-(+t.studied||0)>0.004)?.id||'__order';
+function extraCands(t){return state.subjects.filter(s=>s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>0))).sort((a,b)=>a.exam.localeCompare(b.exam))}
+function closeExtra(){exD=null;$('#extra').hidden=true;document.body.style.overflow='';render()}
+function renderExtra(){
+  const el=$('#extra'),s=findS(exD.sid),t0=today(),y=addDays(t0,-1);
+  const cand=extraCands(t0);if(!cand.some(x=>x.id===s.id))cand.unshift(s);
+  const dayOpts=[[t0,'Hoy'],[y,'Ayer']];if(!dayOpts.some(d=>d[0]===exD.day))dayOpts.push([exD.day,fmtDate(exD.day)]);
+  el.innerHTML=`<main><div class="sheethead"><button class="ghost" data-exclose>← ${exD.fromTimer?'Seguir con el temporizador':'Volver'}</button></div>
+  <header class="stack" style="gap:6px"><span class="eyebrow">Estudio extra</span><h1>¿Qué has <span class="hl">estudiado</span>?</h1><span class="muted">El tiempo se suma al concepto que elijas, en el día en que lo hiciste. Así no descuenta lo que te toca hoy ni se va a otros temas.</span></header>
+  <section class="card" style="gap:14px">
+    <label class="f" for="ex-sub">Asignatura<select id="ex-sub" data-exsub>${cand.map(c=>`<option value="${c.id}" ${c.id===s.id?'selected':''}>${esc(plainTx(c.name))}</option>`).join('')}</select></label>
+    <label class="f" for="ex-min">Minutos<input id="ex-min" type="number" inputmode="numeric" min="1" step="1" value="${exD.min}" placeholder="Ej. 40"></label>
+    <div class="stack" style="gap:6px"><span class="eyebrow">Día</span><div class="seg" style="grid-template-columns:repeat(${dayOpts.length},1fr)">${dayOpts.map(([v,l])=>`<button data-exday="${v}" aria-pressed="${exD.day===v}" style="font-family:var(--body);font-weight:700">${esc(l)}</button>`).join('')}</div></div>
+  </section>
+  <section class="card" style="gap:2px"><span class="eyebrow" style="margin-bottom:6px">Concepto</span>
+    ${s.topics.map(t=>{const r=Math.max(0,(+t.hours||0)-(+t.studied||0));return `<label class="row" style="flex-wrap:nowrap;gap:10px;padding:8px 0;border-top:1px solid var(--line);align-items:flex-start"><input type="radio" name="ex-t" value="${t.id}" ${exD.tid===t.id?'checked':''} data-extid style="width:22px;height:22px;min-height:0;margin-top:2px;accent-color:var(--ink);flex:none"><span style="min-width:0;flex:1"><span class="tx" style="display:block;font-weight:700">${tx(t.name)}</span><span class="muted" style="font-size:.85rem">${r>0.004?'Le quedan '+fmtH(r):'Ya completado: el tiempo pasará a los siguientes temas pendientes'}</span></span></label>`}).join('')}
+    <label class="row" style="flex-wrap:nowrap;gap:10px;padding:8px 0;border-top:1px solid var(--line)"><input type="radio" name="ex-t" value="__order" ${exD.tid==='__order'?'checked':''} data-extid style="width:22px;height:22px;min-height:0;accent-color:var(--ink);flex:none"><span><strong>Varios / por orden</strong><span class="muted" style="display:block;font-size:.85rem">Se reparte por los temas pendientes en orden.</span></span></label>
+  </section>
+  <div class="row"><button class="primary" data-exsave style="flex:1">Guardar</button>${exD.fromTimer?'<button class="ghost danger" data-exdiscard>Descartar tiempo</button>':''}</div></main>`;
+  el.hidden=false;document.body.style.overflow='hidden';
+}
+function saveExtra(){
+  const min=Math.round(+($('#ex-min')?.value||0));
+  if(!(min>0)){toast('Escribe los minutos');$('#ex-min')?.focus();return}
+  const {sid,day,tid,fromTimer}=exD,h=min/60;
+  if(fromTimer){state.timer=null;clearTimeout(goalT);clearNotify()}
+  markDone(sid,h,tid==='__order'?null:tid,day);
+  const L=state.log[day]?.[sid];if(L){L.extra=(L.extra||0)+h}
+  writeNow();
+  const t=findS(sid)?.topics.find(x=>x.id===tid);
+  exD=null;$('#extra').hidden=true;document.body.style.overflow='';
+  toast(`+${fmtH(h)} ${day===today()?'hoy':day===addDays(today(),-1)?'ayer':fmtDate(day)} · ${t?t.name:'por orden'}`);render();
+}
+
 /* Estudio extra: cuando no queda nada pendiente hoy, un temporizador libre por asignatura.
    Al pararlo, el tiempo se suma a lo estudiado de esa asignatura (en sus temas, por orden). */
-function extraBlock(t){
-  const cand=state.subjects.filter(s=>s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>0))).sort((a,b)=>a.exam.localeCompare(b.exam));
-  if(!cand.length)return'';
+function extraBlock(t,running){
   const T=state.timer;
-  return `<section class="card" style="gap:10px;border-color:var(--ok)"><div class="stack" style="gap:4px"><span class="eyebrow" style="color:var(--ok)">✓ Día completado</span><h2>Estudio extra</h2><span class="muted" style="font-size:.9rem">¿Te apetece seguir? Enciende un temporizador: al pararlo, ese tiempo se suma a lo estudiado de la asignatura y adelanta su plan.</span></div>
+  let cand=extraCands(t);
+  if(running)cand=cand.filter(s=>s.id===T.sid).concat(cand.some(s=>s.id===T.sid)?[]:[findS(T.sid)].filter(Boolean));
+  if(!cand.length)return'';
+  return `<section class="card" style="gap:10px;border-color:var(--ok)"><div class="stack" style="gap:4px">${running?`<h2>Estudio extra en marcha</h2><span class="muted" style="font-size:.9rem">Empezó ${T.day&&T.day!==t?'ayer':'hoy'}. Al pararlo eliges qué concepto has estudiado.</span>`:`<span class="eyebrow" style="color:var(--ok)">✓ Día completado</span><h2>Estudio extra</h2><span class="muted" style="font-size:.9rem">¿Te apetece seguir? Enciende un temporizador: al pararlo eliges qué concepto has estudiado y el tiempo se suma a ese concepto.</span>`}</div>
   ${cand.map(s=>{const mine=T&&T.sid===s.id&&T.unit==='__extra';const ex=state.log[t]?.[s.id]?.extra||0;return `<div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:10px;--c:${s.color}">
     <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><span class="row" style="gap:8px;flex-wrap:nowrap;min-width:0"><span class="dot" style="background:${s.color}"></span><strong class="tx" style="min-width:0">${tx(s.name)}</strong></span><span class="muted" style="font-size:.85rem;white-space:nowrap">Examen ${until(s.exam)}</span></div>
     ${ex>0?`<span class="muted" style="font-size:.85rem">Extra hoy: <span class="num">${fmtH(ex)}</span></span>`:''}
@@ -1038,6 +1087,11 @@ document.addEventListener('click',e=>{
   if('tstop' in ds)return timerStop();
   if('tdiscard' in ds)return timerDiscard();
   if(ds.detail)return openDetail(ds.dsid,ds.detail);
+  if('exopen' in ds)return openExtra({});
+  if('exclose' in ds)return closeExtra();
+  if(ds.exday){exD.min=$('#ex-min')?.value||exD.min;exD.day=ds.exday;return renderExtra()}
+  if('exsave' in ds)return saveExtra();
+  if('exdiscard' in ds){if(!confirm('¿Descartar el tiempo del temporizador sin apuntarlo?'))return;state.timer=null;clearTimeout(goalT);writeNow();clearNotify();exD=null;$('#extra').hidden=true;document.body.style.overflow='';toast('Temporizador descartado');render();return}
   if('detailclose' in ds)return closeDetail();
   if('detailcopy' in ds)return copyDetail();
   if(ds.ucomplete)return completeUnit(ds.usid,ds.ucomplete);
@@ -1077,6 +1131,8 @@ document.addEventListener('input',e=>{if(e.target.id==='tadjmin'&&tAdj!=null){co
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&detailRef){closeDetail();return}if((e.key==='Enter'||e.key===' ')&&e.target.dataset?.detail&&e.target.classList.contains('readable')){e.preventDefault();openDetail(e.target.dataset.dsid,e.target.dataset.detail);return}if(e.key!=='Enter')return;if(e.target.id==='tadjmin'&&tAdj!=null){e.preventDefault();timerAdjSave();return}if(e.target.id==='smin'&&splitEdit){e.preventDefault();splitCustom(splitEdit.sign)}else if(e.target.id==='spct'&&splitPctEdit){e.preventDefault();splitPct()}});
 document.addEventListener('change',e=>{
   const el=e.target;
+  if('exsub' in el.dataset){exD.min=$('#ex-min')?.value||exD.min;exD.sid=el.value;exD.tid=firstPending(findS(el.value));return renderExtra()}
+  if('extid' in el.dataset){exD.tid=el.value;return}
   if('tz' in el.dataset){state.settings.tz=el.value;save();render();toast('Hora de la app: '+nowParts().hm);return}
   if('start' in el.dataset){state.settings.start=el.value||'09:00';save();render();return}
   if(el.dataset.hours!=null){state.settings.hours[+el.dataset.hours]=Math.max(0,Math.min(16,+el.value||0));save();render();return}
