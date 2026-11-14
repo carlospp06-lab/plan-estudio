@@ -342,11 +342,11 @@ function timerNotify(){
   const goal=T.goalH*3600e3;
   if(T.start){
     const end=new Date(Date.now()+Math.max(0,goal-tElapsed()));
-    notify('Estudiando '+nm,(goal>tElapsed()?'Objetivo de hoy hacia las '+clockAt(end.getTime()):'Objetivo de hoy cumplido')+' · Toca para abrir',{silent:true,renotify:false,requireInteraction:true,timestamp:T.start-(T.acc||0)});
+    notify('Estudiando '+nm,(!(T.goalH>0)?'Estudio extra · llevas '+fmtH(tElapsed()/3600e3):goal>tElapsed()?'Objetivo de hoy hacia las '+clockAt(end.getTime()):'Objetivo de hoy cumplido')+' · Toca para abrir',{silent:true,renotify:false,requireInteraction:true,timestamp:T.start-(T.acc||0)});
   }else notify('En pausa: '+nm,'Llevas '+fmtH(tElapsed()/3600e3)+'. Toca para reanudar.',{silent:true,requireInteraction:true});
 }
 function scheduleGoal(){
-  clearTimeout(goalT);const T=state.timer;if(!T||!T.start||T.notified)return;
+  clearTimeout(goalT);const T=state.timer;if(!T||!T.start||T.notified||!(T.goalH>0))return;
   const ms=T.goalH*3600e3-tElapsed();
   if(ms<=0){goalReached();return}
   goalT=setTimeout(goalReached,Math.min(ms,2**31-1));
@@ -373,7 +373,8 @@ function timerStart(sid,unit,goalH,uname){
 }
 function timerPause(){const T=state.timer;if(!T||!T.start)return;T.acc=tElapsed();T.start=null;clearTimeout(goalT);writeNow();timerNotify();render()}
 function timerStop(){
-  const T=state.timer;if(!T)return;tAdj=null;const ms=tElapsed();state.timer=null;clearTimeout(goalT);writeNow();clearNotify();
+  const T=state.timer;if(!T)return;tAdj=null;
+  if(T.unit==='__extra'){const ms=tElapsed();if(ms>=60e3){state.timer=null;clearTimeout(goalT);writeNow();clearNotify();markDone(T.sid,ms/3600e3);const L=state.log[today()]?.[T.sid];if(L){L.extra=(L.extra||0)+Math.round(ms/60e3)/60;save()}toast('Estudio extra: +'+fmtH(Math.round(ms/60e3)/60)+' en '+findS(T.sid).name);render();return}}const ms=tElapsed();state.timer=null;clearTimeout(goalT);writeNow();clearNotify();
   if(ms<60e3){toast('Menos de 1 minuto: no se registra');render();return}
   markDone(T.sid,ms/3600e3,T.unit);
 }
@@ -540,7 +541,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.18.0';
+const APP_VERSION='1.19.0';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -818,6 +819,8 @@ function vHoy(){
   </header>`;
   if(ne)h+=`<div class="card" style="flex-direction:row;align-items:center;gap:12px"><span class="dot" style="background:${ne.color}"></span><div style="flex:1;min-width:0"><div class="eyebrow">Próximo examen</div><strong>${tx(ne.name)}</strong> <span class="muted">· ${esc(fmtDate(ne.exam))}${ne.time?' · '+esc(ne.time):''}</span></div><span class="chip exam">${until(ne.exam)}</span></div>`;
   h+=warnBox(unmet);
+  const pendingToday=items.some(it=>Math.max(0,it.h-(tl[it.sid]?.h||0))>=0.01);
+  if(!pendingToday)h+=extraBlock(t);
   if(items.length){h+=`<section class="stack"><h2>Sesiones de hoy</h2>`;
     for(const it of items){const s=findS(it.sid);const dH=tl[it.sid]?.h||0;const left=Math.max(0,it.h-dH);const isDone=left<0.01;
       const tps=isDone?[]:topicsSlice(s,0,left,true);
@@ -825,7 +828,7 @@ function vHoy(){
         <div class="row" style="justify-content:space-between"><h3 class="tx">${tx(s.name)}</h3><span class="num" style="font-size:1.1rem">${fmtH(it.h)}</span></div>
         ${dH>0&&!isDone?`<div class="bar" aria-hidden="true"><span style="width:${dH/it.h*100}%;background:var(--c)"></span></div><span class="muted" style="font-size:.9rem">Llevas <span class="num">${fmtH(dH)}</span> · quedan <span class="num">${fmtH(left)}</span></span>`:''}
         ${isDone&&dH>it.h+0.01?`<span class="muted" style="font-size:.9rem">Has hecho <span class="num">${fmtH(dH)}</span>, más de lo previsto</span>`:''}
-        ${(()=>{const T=state.timer;if(!T||T.sid!==s.id)return'';if(T.unit&&tps.some(x=>x.u.id===T.unit))return'';return `${T.uname?`<strong class="tx">${tx(T.uname)}</strong>`:''}`+timerBlock(s,T.unit,T.goalH,T.uname)})()}
+        ${(()=>{const T=state.timer;if(!T||T.sid!==s.id||T.unit==='__extra')return'';if(T.unit&&tps.some(x=>x.u.id===T.unit))return'';return `${T.uname?`<strong class="tx">${tx(T.uname)}</strong>`:''}`+timerBlock(s,T.unit,T.goalH,T.uname)})()}
         ${(state.mastered||[]).map((m,k)=>m.date===t&&m.sid===s.id?`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px;font-size:.9rem"><span style="min-width:0"><span style="color:var(--ok);font-weight:700">✓ Completado:</span> ${tx(m.name)}</span><button class="ghost" data-uundo="${k}" style="min-height:0;padding:2px 4px;font-size:.85rem;text-decoration:underline">Deshacer</button></div>`:'').join('')}
         ${tps.length?`<ul class="clist">${tps.map(x=>`<li><div class="row" style="gap:6px;justify-content:space-between;flex-wrap:nowrap"><strong style="min-width:0" class="tx">${tx(x.u.name)}</strong><span class="num muted" style="white-space:nowrap">${fmtH(x.h)}</span></div>${x.t?.kind||x.t?.importance?`<div class="row" style="gap:6px">${kindChip(x.t)}${impDots(x.t)}</div>`:''}${x.t?.focus||x.t?.where?`<div class="readable" role="button" tabindex="0" data-detail="${x.u.id}" data-dsid="${s.id}" aria-label="Leer en grande: ${esc(plainTx(x.u.name))}">${x.t?.focus?`<span class="topics tx" style="display:block">${tx(x.t.focus)}</span>`:''}${x.t?.where?`<span class="where tx" style="display:block">Apuntes: ${tx(x.t.where)}</span>`:''}<span class="readhint">Toca para leerlo en grande ↗</span></div>`:''}${timerBlock(s,x.u.id,Math.round(x.h*60)/60,x.u.name)}<button class="ghost" data-ucomplete="${x.u.id}" data-usid="${s.id}" style="align-self:stretch;min-height:40px;border:1px dashed var(--line)">✓ Completar</button></li>`).join('')}</ul>`:''}
         <div class="row" style="justify-content:space-between"><span class="muted" style="font-size:.85rem">${s.exam===t?'Repaso antes del examen de las '+esc(s.time):'Examen '+until(s.exam)}</span>
@@ -837,6 +840,19 @@ function vHoy(){
       </article>`}
     h+=`</section>`}
   return h+saveNote();
+}
+/* Estudio extra: cuando no queda nada pendiente hoy, un temporizador libre por asignatura.
+   Al pararlo, el tiempo se suma a lo estudiado de esa asignatura (en sus temas, por orden). */
+function extraBlock(t){
+  const cand=state.subjects.filter(s=>s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>0))).sort((a,b)=>a.exam.localeCompare(b.exam));
+  if(!cand.length)return'';
+  const T=state.timer;
+  return `<section class="card" style="gap:10px;border-color:var(--ok)"><div class="stack" style="gap:4px"><span class="eyebrow" style="color:var(--ok)">✓ Día completado</span><h2>Estudio extra</h2><span class="muted" style="font-size:.9rem">¿Te apetece seguir? Enciende un temporizador: al pararlo, ese tiempo se suma a lo estudiado de la asignatura y adelanta su plan.</span></div>
+  ${cand.map(s=>{const mine=T&&T.sid===s.id&&T.unit==='__extra';const ex=state.log[t]?.[s.id]?.extra||0;return `<div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:10px;--c:${s.color}">
+    <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><span class="row" style="gap:8px;flex-wrap:nowrap;min-width:0"><span class="dot" style="background:${s.color}"></span><strong class="tx" style="min-width:0">${tx(s.name)}</strong></span><span class="muted" style="font-size:.85rem;white-space:nowrap">Examen ${until(s.exam)}</span></div>
+    ${ex>0?`<span class="muted" style="font-size:.85rem">Extra hoy: <span class="num">${fmtH(ex)}</span></span>`:''}
+    ${mine?timerBlock(s,'__extra',0,'Estudio extra'):`<button class="mark" data-tstart="${s.id}" data-tunit="__extra" data-tgoalh="0" data-tuname="Estudio extra">▶ Empezar estudio extra</button>`}
+  </div>`}).join('')}</section>`;
 }
 function emptyState(){return`<header class="stack" style="gap:8px"><span class="eyebrow">Plan de estudio</span><h1>Organiza tus exámenes <span class="hl">día a día</span></h1><p class="muted" style="margin:0">Añade cada asignatura con su temario y la fecha del examen. La app reparte las horas de estudio de cada día según la dificultad, la prioridad y el tiempo que tienes.</p></header>
 <div class="card empty"><strong>Aún no tienes asignaturas</strong><span class="muted">Empieza por la que tengas antes, por ejemplo Electrónica.</span><div class="row"><button class="primary" data-new>Añadir asignatura</button><button data-import>Importar archivo</button><button data-example>Probar con un ejemplo</button></div></div>`+saveNote()}
