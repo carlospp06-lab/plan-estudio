@@ -376,6 +376,7 @@ function timerPause(){const T=state.timer;if(!T||!T.start)return;T.acc=tElapsed(
 function timerStop(){
   const T=state.timer;if(!T)return;tAdj=null;
   if(T.unit==='__extra'){const ms=tElapsed();if(ms>=60e3){if(T.start){T.acc=ms;T.start=null;clearTimeout(goalT);writeNow();timerNotify()}openExtra({sid:T.sid,min:Math.round(ms/60e3),day:T.day||today(),fromTimer:true});return}}
+  const ms=tElapsed();state.timer=null;clearTimeout(goalT);writeNow();clearNotify();
   if(ms<60e3){toast('Menos de 1 minuto: no se registra');render();return}
   markDone(T.sid,ms/3600e3,T.unit);
 }
@@ -542,7 +543,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.20.0';
+const APP_VERSION='1.20.1';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
