@@ -229,7 +229,7 @@ function examWindow(s,d){
 }
 function buildPlan(){
   const t=today(), H=state.settings.hours, margin=state.settings.margin;
-  const subs=state.subjects.filter(s=>s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>=0.25)));
+  const subs=state.subjects.filter(s=>!s.archived&&s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>=0.25)));
   const rem={}, tl=state.log[t]||{};
   subs.forEach(s=>rem[s.id]=remaining(s)+(tl[s.id]?.h||0));
   const last=subs.reduce((m,s)=>{const e=examWindow(s,s.exam)>=0.25?addDays(s.exam,1):s.exam;return e>m?e:m},t);
@@ -441,7 +441,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 /* ---------- reparto del día (porcentajes) ----------
    El total del día se mantiene: al subir una asignatura 15 min se quitan a otra. */
 let splitDate=null, splitDraft=null, splitTotal=0, splitMin={}, splitMax={};
-function splitCandidates(d){return state.subjects.filter(s=>s.exam&&s.topics.length&&(s.exam>d||(s.exam===d&&examWindow(s,d)>=0.25))&&(remaining(s)+(d===today()?(state.log[today()]?.[s.id]?.h||0):0))>0.01)}
+function splitCandidates(d){return state.subjects.filter(s=>!s.archived&&s.exam&&s.topics.length&&(s.exam>d||(s.exam===d&&examWindow(s,d)>=0.25))&&(remaining(s)+(d===today()?(state.log[today()]?.[s.id]?.h||0):0))>0.01)}
 function openSplit(d){
   const day=buildPlan().days.find(x=>x.date===d);if(!day||!day.cap){toast('Ese día no tienes horas de estudio');return}
   splitDate=d;splitDraft={};splitMin={};splitMax={};splitPending=null;splitEdit=null;splitPctEdit=null;
@@ -543,7 +543,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.20.1';
+const APP_VERSION='1.21.0';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -680,7 +680,7 @@ try{if(sessionStorage.getItem('plan-updated')){sessionStorage.removeItem('plan-u
 
 /* ---------- UI helpers ---------- */
 let toastT;function toast(m){const t=$('#toast');t.textContent=plainTx(m);t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,2200)}
-function nextExam(){return state.subjects.filter(s=>s.exam&&s.exam>=today()).sort((a,b)=>a.exam.localeCompare(b.exam))[0]}
+function nextExam(){return state.subjects.filter(s=>!s.archived&&s.exam&&s.exam>=today()).sort((a,b)=>a.exam.localeCompare(b.exam))[0]}
 function warnBox(unmet){if(!unmet.length)return'';return`<div class="warnbox" role="alert"><strong>No llegas a todo con tus horas actuales</strong>${unmet.map(u=>`<span>${tx(u.s.name)}: faltarían <span class="num">${fmtH(u.h)}</span> antes del examen.</span>`).join('')}<span>Sube las horas disponibles en Ajustes, reduce el margen o revisa las horas de los temas.</span></div>`}
 
 const KIND={teoria:'Teoría',problema:'Problema',practica:'Práctica de examen'};
@@ -857,7 +857,7 @@ function openExtra(o){
   renderExtra();
 }
 const firstPending=s=>s?.topics.find(t=>(+t.hours||0)-(+t.studied||0)>0.004)?.id||'__order';
-function extraCands(t){return state.subjects.filter(s=>s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>0))).sort((a,b)=>a.exam.localeCompare(b.exam))}
+function extraCands(t){return state.subjects.filter(s=>!s.archived&&s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>0))).sort((a,b)=>a.exam.localeCompare(b.exam))}
 function closeExtra(){exD=null;$('#extra').hidden=true;document.body.style.overflow='';render()}
 function renderExtra(){
   const el=$('#extra'),s=findS(exD.sid),t0=today(),y=addDays(t0,-1);
@@ -911,7 +911,7 @@ function saveNote(){return`<p class="savestate">${storeMode==='local'?'Tus datos
 function vPlan(){
   if(!state.subjects.length)return emptyState();
   const {days,unmet}=buildPlan();
-  const exams={};state.subjects.forEach(s=>{if(s.exam)(exams[s.exam]??=[]).push(s)});
+  const exams={};state.subjects.forEach(s=>{if(s.exam&&!s.archived)(exams[s.exam]??=[]).push(s)});
   let h=`<header class="stack" style="gap:6px"><span class="eyebrow">Próximos días</span><h1>Tu <span class="hl">plan</span></h1><span class="muted">Se recalcula cada vez que marcas una sesión o cambias algo.</span></header>`+warnBox(unmet);
   const show=days.slice(0,45);
   if(!show.length)return h+`<div class="card">No hay exámenes futuros con temario. Añade fechas y temas en Asignaturas.</div>`;
@@ -928,16 +928,28 @@ function vPlan(){
   return h;
 }
 
-function vAsig(){
-  let h=`<header class="row" style="justify-content:space-between"><h1>Asignaturas</h1><button class="primary" data-new>Añadir</button></header>`;
-  if(!state.subjects.length)return h+`<div class="card empty"><strong>Sin asignaturas todavía</strong><span class="muted">Pulsa Añadir para crear la primera.</span><div class="row"><button data-example>Probar con un ejemplo</button></div></div>`;
-  const list=state.subjects.slice().sort((a,b)=>(a.exam||'9').localeCompare(b.exam||'9'));
-  for(const s of list){const tot=totalH(s),st=tot-remaining(s);
-    h+=`<button class="card" data-edit="${s.id}" style="text-align:left;align-items:stretch;font-weight:400;cursor:pointer">
-      <div class="row" style="justify-content:space-between"><span class="row" style="gap:8px"><span class="dot" style="background:${s.color}"></span><h3 class="tx">${tx(s.name)}</h3></span>${s.exam?`<span class="chip ${s.exam>=today()?'exam':''}">${s.exam>=today()?until(s.exam):'Examen pasado'}</span>`:'<span class="chip warn">Sin fecha</span>'}</div>
-      <span class="muted" style="font-size:.9rem">${s.exam?esc(fmtDate(s.exam,{weekday:'long',day:'numeric',month:'long'})):'Añade la fecha del examen'} · ${s.topics.length} temas · ${DIFF[s.difficulty-1]} · prioridad ${PRIO[effPrio(s)-1].toLowerCase()}${isPrioAuto(s)?' (auto)':''}</span>
+/* Archivar: la asignatura sale de la lista principal y del plan, pero se conserva con todo
+   su progreso. Se consulta con el botón «Archivadas» y se puede desarchivar. */
+let showArchived=false;
+function subjectCard(s){const tot=totalH(s),st=tot-remaining(s);
+  return `<button class="card" data-edit="${s.id}" style="text-align:left;align-items:stretch;font-weight:400;cursor:pointer${s.archived?';opacity:.85':''}">
+      <div class="row" style="justify-content:space-between"><span class="row" style="gap:8px"><span class="dot" style="background:${s.color}"></span><h3 class="tx">${tx(s.name)}</h3></span>${s.archived?'<span class="chip">Archivada</span>':s.exam?`<span class="chip ${s.exam>=today()?'exam':''}">${s.exam>=today()?until(s.exam):'Examen hecho'}</span>`:''}</div>
+      <span class="muted" style="font-size:.9rem">${s.exam?esc(fmtDate(s.exam,{weekday:'long',day:'numeric',month:'long'})):'Añade la fecha del examen'} · ${s.topics.length} temas · ${DIFF[s.difficulty-1]}${s.archived?'':` · prioridad ${PRIO[effPrio(s)-1].toLowerCase()}${isPrioAuto(s)?' (auto)':''}`}</span>
       <div class="bar"><span style="width:${tot?st/tot*100:0}%;background:${s.color}"></span></div>
       <span class="num muted" style="font-size:.85rem">${fmtH(st)} de ${fmtH(tot)} estudiadas</span></button>`}
+function vAsig(){
+  const arch=state.subjects.filter(s=>s.archived), act=state.subjects.filter(s=>!s.archived);
+  if(showArchived&&!arch.length)showArchived=false;
+  if(showArchived){
+    let h=`<header class="stack" style="gap:8px"><button class="ghost" data-archview="0" style="align-self:flex-start;padding:4px 0">← Asignaturas</button><h1>Archivadas</h1><span class="muted">No cuentan en el plan. Ábrelas para consultarlas o desarchivarlas.</span></header>`;
+    arch.slice().sort((a,b)=>(b.exam||'').localeCompare(a.exam||'')).forEach(s=>h+=subjectCard(s));
+    return h;
+  }
+  let h=`<header class="stack" style="gap:4px"><div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><h1>Asignaturas</h1><button class="primary" data-new>Añadir</button></div>${arch.length?`<button class="ghost" data-archview="1" aria-label="Ver asignaturas archivadas" style="align-self:flex-end;padding:6px 2px;min-height:36px;font-size:.9rem">🗄 Archivadas (<span class="num">${arch.length}</span>) →</button>`:''}</header>`;
+  if(!act.length)return h+(arch.length?`<div class="card empty"><strong>No hay asignaturas activas</strong><span class="muted">Las archivadas están en el botón de arriba. Pulsa Añadir para crear una nueva.</span></div>`:`<div class="card empty"><strong>Sin asignaturas todavía</strong><span class="muted">Pulsa Añadir para crear la primera.</span><div class="row"><button data-example>Probar con un ejemplo</button></div></div>`);
+  const past=act.filter(s=>s.exam&&s.exam<today());
+  act.slice().sort((a,b)=>(a.exam||'9').localeCompare(b.exam||'9')).filter(s=>!past.includes(s)).forEach(s=>h+=subjectCard(s));
+  if(past.length){h+=`<section class="stack" style="gap:10px"><div class="row" style="justify-content:space-between"><h2>Examen ya hecho</h2><button class="ghost" data-archpast style="text-decoration:underline">Archivar todas</button></div>`;past.sort((a,b)=>b.exam.localeCompare(a.exam)).forEach(s=>h+=subjectCard(s));h+=`</section>`}
   return h;
 }
 
@@ -995,6 +1007,7 @@ function renderSheet(){
   <span class="muted" style="font-size:.85rem">«Dividir y estimar» agrupa los apartados en temas y calcula las horas según la dificultad y los apartados de cada tema. Funciona sin conexión.</span>
   <div id="aimsg" class="muted" style="font-size:.9rem"></div></section>
   ${s.omitted?.length?`<section class="card"><h2>Lo que puedes saltarte</h2><span class="muted" style="font-size:.9rem">Partes del temario que no han aparecido en los exámenes analizados. Échales un vistazo solo si te sobra tiempo.</span><ul class="omit">${s.omitted.map(o=>`<li class="tx">${tx(o)}</li>`).join('')}</ul></section>`:''}
+  <section class="card" style="gap:8px"><span class="eyebrow">${s.archived?'Asignatura archivada':'Archivar'}</span><span class="muted" style="font-size:.9rem">${s.archived?'No cuenta en el plan. Al desarchivarla vuelve a la lista con todo su progreso.':'La quita de la lista y del plan, pero conserva temas y progreso. La verás en «Archivadas».'}</span><button data-archive="${s.archived?0:1}">${s.archived?'↩ Desarchivar':'🗄 Archivar asignatura'}</button></section>
   <div id="delbox"><button class="danger" data-delsub>Eliminar asignatura</button></div>
   </main>`;
   sh.hidden=false;document.body.style.overflow='hidden';
@@ -1088,6 +1101,8 @@ document.addEventListener('click',e=>{
   if('tstop' in ds)return timerStop();
   if('tdiscard' in ds)return timerDiscard();
   if(ds.detail)return openDetail(ds.dsid,ds.detail);
+  if(ds.archview!=null){showArchived=ds.archview==='1';window.scrollTo(0,0);return render()}
+  if('archpast' in ds){const t0=today();let n=0;state.subjects.forEach(x=>{if(!x.archived&&x.exam&&x.exam<t0&&state.timer?.sid!==x.id){x.archived=true;n++}});save();toast(n===1?'1 asignatura archivada':n+' asignaturas archivadas');return render()}
   if('exopen' in ds)return openExtra({});
   if('exclose' in ds)return closeExtra();
   if(ds.exday){exD.min=$('#ex-min')?.value||exD.min;exD.day=ds.exday;return renderExtra()}
@@ -1125,6 +1140,7 @@ document.addEventListener('click',e=>{
   if('addtopics' in ds)return addTopicsManual();
   if('ai' in ds)return runAI();
   if('delsub' in ds){$('#delbox').innerHTML=`<div class="stack"><span>¿Eliminar ${s.name?tx(s.name):'esta asignatura'} y todo su progreso?</span><div class="row"><button class="danger" data-delok>Sí, eliminar</button><button data-delno>Cancelar</button></div></div>`;return}
+  if(ds.archive!=null){const on=ds.archive==='1';if(on&&state.timer?.sid===s.id){toast('Para antes el temporizador de esta asignatura');return}s.archived=on;save();toast(on?'Asignatura archivada':'Asignatura desarchivada');return closeEditor()}
   if('delok' in ds){state.subjects=state.subjects.filter(x=>x.id!==s.id);save();toast('Asignatura eliminada');return closeEditor()}
   if('delno' in ds)return renderSheet();
 });
