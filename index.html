@@ -62,6 +62,10 @@ label.f{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:.9r
 .bar>span{display:block;height:100%}
 .session{border-left:6px solid var(--c);}
 .session.done{opacity:.6}
+.sesshead{background:transparent;border:0;padding:0;width:100%;min-height:44px;justify-content:space-between;text-align:left;gap:10px;font-weight:inherit;color:inherit}
+.sesshead .h3{font-family:var(--display);font-size:1.17em;font-weight:700;letter-spacing:-.01em;flex:1;min-width:0;text-wrap:balance}
+.sesshead .chev{flex:none;font-size:1rem;color:var(--muted);transition:transform .2s}
+.sesshead[aria-expanded=false] .chev{transform:rotate(-90deg)}
 .session .topics{font-size:.92rem;color:var(--muted)}
 .dayrow{display:grid;grid-template-columns:76px 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
 .dayrow:first-child{border-top:0}
@@ -543,7 +547,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.21.0';
+const APP_VERSION='1.22.0';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -824,11 +828,14 @@ function vHoy(){
   const pendingToday=items.some(it=>Math.max(0,it.h-(tl[it.sid]?.h||0))>=0.01);
   const exRun=state.timer?.unit==='__extra';
   if(!pendingToday)h+=extraBlock(t);else if(exRun)h+=extraBlock(t,true);
-  if(items.length){h+=`<section class="stack"><h2>Sesiones de hoy</h2>`;
+  if(items.length){const allFold=items.every(it=>state.settings.fold?.[it.sid]);
+    h+=`<section class="stack"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h2>Sesiones de hoy</h2>${items.length>1?`<button class="ghost" data-foldall="${allFold?0:1}" style="font-size:.9rem;text-decoration:underline;white-space:nowrap">${allFold?'Desplegar todas':'Plegar todas'}</button>`:''}</div>`;
     for(const it of items){const s=findS(it.sid);const dH=tl[it.sid]?.h||0;const left=Math.max(0,it.h-dH);const isDone=left<0.01;
       const tps=isDone?[]:topicsSlice(s,0,left,true);
+      const fold=!!state.settings.fold?.[s.id];const run=state.timer?.sid===s.id&&state.timer?.unit!=='__extra';
       h+=`<article class="card session ${isDone?'done':''}" style="--c:${s.color}">
-        <div class="row" style="justify-content:space-between"><h3 class="tx">${tx(s.name)}</h3><span class="num" style="font-size:1.1rem">${fmtH(it.h)}</span></div>
+        <button class="sesshead" data-fold="${s.id}" aria-expanded="${!fold}" aria-label="${fold?'Desplegar':'Plegar'} ${esc(plainTx(s.name))}"><span class="h3 tx">${tx(s.name)}</span><span class="num" style="font-size:1.1rem;white-space:nowrap">${fmtH(it.h)}</span><span class="chev" aria-hidden="true">▾</span></button>
+        ${fold?`${run||dH>0||isDone?`<span class="muted" style="font-size:.9rem">${run?'<strong style="color:var(--ink)">⏱ Temporizador en marcha</strong>'+(dH>0&&!isDone?' · ':''):''}${isDone?'✓ Hecho':dH>0?`Llevas <span class="num">${fmtH(dH)}</span> · quedan <span class="num">${fmtH(left)}</span>`:''}</span>`:''}</article>`:`
         ${dH>0&&!isDone?`<div class="bar" aria-hidden="true"><span style="width:${dH/it.h*100}%;background:var(--c)"></span></div><span class="muted" style="font-size:.9rem">Llevas <span class="num">${fmtH(dH)}</span> · quedan <span class="num">${fmtH(left)}</span></span>`:''}
         ${isDone&&dH>it.h+0.01?`<span class="muted" style="font-size:.9rem">Has hecho <span class="num">${fmtH(dH)}</span>, más de lo previsto</span>`:''}
         ${(()=>{const T=state.timer;if(!T||T.sid!==s.id||T.unit==='__extra')return'';if(T.unit&&tps.some(x=>x.u.id===T.unit))return'';return `${T.uname?`<strong class="tx">${tx(T.uname)}</strong>`:''}`+timerBlock(s,T.unit,T.goalH,T.uname)})()}
@@ -840,7 +847,7 @@ function vHoy(){
           <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><button data-lstep="-0.25" aria-label="15 minutos menos" style="flex:none;white-space:nowrap;padding-inline:12px">−15'</button><span class="num" style="font-size:1.25rem;white-space:nowrap;text-align:center;flex:1">${fmtH(logVal)}</span><button data-lstep="0.25" aria-label="15 minutos más" style="flex:none;white-space:nowrap;padding-inline:12px">+15'</button></div>
           <div class="row"><button class="primary" data-lsave="${s.id}" style="flex:1">Guardar</button><button class="ghost" data-lcancel>Cancelar</button></div></div>`
         :!isDone?`<div class="row">${dH>0?`<button class="ghost" data-undo="${s.id}">Deshacer</button>`:''}${state.timer?.sid===s.id?`<button data-tadj style="flex:1">Corregir temporizador</button>`:`<button data-logopen="${s.id}" data-h="${left}" style="flex:1">Registrar tiempo</button>`}<button class="primary" data-done="${s.id}" data-h="${left}" style="flex:1">${dH>0?'Completar':'Hecho'}</button></div>`:''}
-      </article>`}
+      </article>`}`}
     h+=`</section>`}
   if(extraCands(t).length)h+=`<button class="ghost" data-exopen style="align-self:flex-start;text-decoration:underline">＋ Apuntar estudio extra a mano</button>`;
   return h+saveNote();
@@ -1083,6 +1090,8 @@ document.addEventListener('click',e=>{
   if(ds.edit)return openEditor(ds.edit);
   if(ds.done)return markDone(ds.done,+ds.h);
   if(ds.undo)return undoDone(ds.undo);
+  if(ds.fold){const f=state.settings.fold||(state.settings.fold={});if(f[ds.fold])delete f[ds.fold];else f[ds.fold]=1;save();return render()}
+  if(ds.foldall!=null){const on=ds.foldall==='1';const f={};if(on)for(const it of (buildPlan().days[0]?.items||[]))f[it.sid]=1;state.settings.fold=f;save();return render()}
   if(ds.split)return openSplit(ds.split);
   if('splitclose' in ds)return closeSplit();
   if(ds.sstep)return splitStep(ds.sstep,+ds.v);
