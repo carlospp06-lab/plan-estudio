@@ -62,6 +62,8 @@ label.f{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:.9r
 .bar>span{display:block;height:100%}
 .session{border-left:6px solid var(--c);}
 .session.done{opacity:.6}
+.dlg{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;padding:16px;padding-bottom:max(16px,env(safe-area-inset-bottom,0px))}
+.dlg>div{background:var(--surface);color:var(--ink);border-radius:16px;border-top:6px solid var(--c);padding:16px;width:100%;max-width:520px;max-height:90vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
 .sesshead{background:transparent;border:0;padding:0;width:100%;min-height:44px;justify-content:space-between;text-align:left;gap:10px;font-weight:inherit;color:inherit}
 .sesshead .h3{font-family:var(--display);font-size:1.17em;font-weight:700;letter-spacing:-.01em;flex:1;min-width:0;text-wrap:balance}
 .sesshead .chev{flex:none;font-size:1rem;color:var(--muted);transition:transform .2s}
@@ -303,7 +305,7 @@ function markDone(sid,h,first,day){
 }
 /* Completar un concepto ya dominado: se da por terminado entero (todas sus horas) sin contar
    como tiempo estudiado hoy; el tiempo que liberas hoy se reparte en lo demás. Se puede deshacer. */
-function completeUnit(sid,uid){
+function completeUnit(sid,uid,noFloor){
   const s=findS(sid);if(!s)return;
   const tp=uid==='__rev'?null:s.topics.find(x=>x.id===uid);
   const name=tp?tp.name:'Repaso general';
@@ -311,7 +313,7 @@ function completeUnit(sid,uid){
   /* Antes de completar, se fija el tiempo de hoy: lo que quedaba de este concepto se usa hoy en
      los siguientes conceptos de la asignatura (y, si no quedan, en otras asignaturas). */
   const t0=today();
-  if(!state.dayFloor?.[t0]){const d0=buildPlan().days[0];if(d0&&d0.date===t0&&d0.items.length){const pref={};d0.items.forEach(i=>pref[i.sid]=i.h);(state.dayFloor??={})[t0]={total:d0.items.reduce((a,i)=>a+i.h,0),prefer:pref}}}
+  if(!noFloor&&!state.dayFloor?.[t0]){const d0=buildPlan().days[0];if(d0&&d0.date===t0&&d0.items.length){const pref={};d0.items.forEach(i=>pref[i.sid]=i.h);(state.dayFloor??={})[t0]={total:d0.items.reduce((a,i)=>a+i.h,0),prefer:pref}}}
   const T=state.timer;
   if(T&&T.sid===sid&&(T.unit||null)===(uid||null)){const ms=tElapsed();state.timer=null;clearTimeout(goalT);clearNotify();if(ms>=60e3)markDone(sid,ms/3600e3,uid)}
   const now=tp?Math.max(0,(+tp.hours||0)-(+tp.studied||0)):Math.max(0,reviewHours(s)-(+s.reviewStudied||0));
@@ -394,24 +396,44 @@ function timerStop(){
   if(T.unit==='__extra'){const ms=tElapsed();if(ms>=60e3){if(T.start){T.acc=ms;T.start=null;clearTimeout(goalT);writeNow();timerNotify()}openExtra({sid:T.sid,min:Math.round(ms/60e3),day:T.day||today(),fromTimer:true});return}}
   const ms=tElapsed();state.timer=null;clearTimeout(goalT);writeNow();clearNotify();
   if(ms<60e3){toast('Menos de 1 minuto: no se registra');render();return}
-  const h=ms/3600e3;markDone(T.sid,h,T.unit);
-  /* Si con esto has cumplido lo de hoy de ese concepto y aún le queda, se pregunta qué hacer con el resto. */
-  const s=findS(T.sid),u=T.unit&&s?units(s).find(x=>x.id===T.unit):null;
-  const nm=u?plainTx(u.name):s?plainTx(s.name):'';
-  if(u){const rest=Math.max(0,u.hours-u.studied);
-    if(rest>0.01&&T.goalH>0&&h>=T.goalH-1/60){afterStop={sid:T.sid,uid:T.unit,name:u.name,rest};render()}
-    toast(`${fmtH(Math.round(h*60)/60)} apuntados en ${nm}`+(rest>0.01?` · le quedan ${fmtH(rest)}`:' · concepto terminado'))}
+  let h=ms/3600e3;
+  const sub=findS(T.sid),u=T.unit&&sub?units(sub).find(x=>x.id===T.unit):null;
+  /* Lo de hoy cumplido (o a menos de 1 min): se apunta al menos lo de hoy para que el día quede completo. */
+  const met=u&&T.goalH>0&&h>=T.goalH-1/60;if(met)h=Math.max(h,T.goalH);
+  if(met&&u.hours-u.studied-h>0.01){
+    /* Al concepto aún le queda: el temporizador queda en pausa y se pregunta qué hacer con el resto. */
+    state.timer={...T,acc:ms,start:null};writeNow();timerNotify?.();
+    asDlg={sid:T.sid,uid:T.unit,h,goal:T.goalH};render();return renderAsDlg();
+  }
+  markDone(T.sid,h,T.unit);stopToast(T.sid,T.unit,h);
 }
-/* Tras parar al cumplir lo de hoy: ¿seguir mañana con el concepto, dejar el resto para el final o darlo por dominado? */
-let afterStop=null;
-function afterStopBox(){
-  const a=afterStop;if(!a)return'';const s=findS(a.sid);const u=s&&units(s).find(x=>x.id===a.uid);
-  if(!u||u.hours-u.studied<=0.01){afterStop=null;return''}
-  const rest=u.hours-u.studied;
-  return `<section class="card session" style="--c:${s.color};gap:8px"><span class="eyebrow">Lo de hoy, hecho</span><strong class="tx">${tx(u.name)}</strong><span class="muted" style="font-size:.92rem">A este concepto le quedan <span class="num">${fmtH(rest)}</span>. ¿Qué hacemos con ellas?</span>
-    <button class="primary" data-asnext style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Seguir mañana con este concepto</span><span style="font-weight:400;font-size:.85rem;opacity:.85">Es lo que pasa si no eliges nada.</span></button>
-    ${a.uid!=='__rev'?`<button data-aslater style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Dejarlas para el final (2ª vuelta)</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">Mañana pasas al siguiente concepto; este vuelve cuando acabes los demás.</span></button>`:''}
-    <button data-asall style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Ya lo domino: quitarlas del plan</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">No cuentan como estudiadas. Se puede deshacer desde la asignatura.</span></button></section>`;
+function stopToast(sid,uid,h){const s=findS(sid),u=s&&units(s).find(x=>x.id===uid);if(!u)return;const r=Math.max(0,u.hours-u.studied);
+  toast(`${fmtH(Math.round(h*60)/60)} apuntados en ${plainTx(u.name)}`+(r>0.01?` · le quedan ${fmtH(r)}`:' · concepto terminado'))}
+/* Menú al parar con lo de hoy cumplido: se apunta el tiempo, lo de hoy queda hecho, y se elige qué
+   hacer con lo que le queda al concepto. Hasta elegir, el temporizador está en pausa (no se pierde). */
+let asDlg=null;
+function renderAsDlg(){
+  let el=$('#asdlg');if(!asDlg){if(el)el.remove();document.body.style.overflow='';return}
+  const a=asDlg,s=findS(a.sid),u=s&&units(s).find(x=>x.id===a.uid);if(!u){asDlg=null;return renderAsDlg()}
+  const rest=Math.max(0,u.hours-u.studied-a.h);
+  if(!el){el=document.createElement('div');el.id='asdlg';el.className='dlg';el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');document.body.appendChild(el)}
+  document.body.style.overflow='hidden';
+  el.innerHTML=`<div style="--c:${s.color}"><span class="eyebrow">Lo de hoy, completado</span><strong class="tx" style="font-size:1.1rem">${tx(u.name)}</strong>
+    <span class="muted" style="font-size:.92rem">Se apuntan <span class="num">${fmtH(Math.round(a.h*60)/60)}</span> (hoy tocaban <span class="num">${fmtH(Math.round(a.goal*60)/60)}</span>) y lo de hoy queda hecho. Al concepto le quedan <span class="num">${fmtH(rest)}</span>. ¿Qué hacemos con ellas?</span>
+    <button class="primary" data-asgo="next" style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Seguir mañana con este concepto</span><span style="font-weight:400;font-size:.85rem;opacity:.85">Mañana continúas donde lo has dejado.</span></button>
+    ${a.uid!=='__rev'?`<button data-asgo="later" style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Dejarlas para el final (2ª vuelta)</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">Mañana pasas al siguiente concepto; este vuelve cuando acabes los demás.</span></button>`:''}
+    <button data-asgo="all" style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Ya lo domino: quitarlas del plan</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">No cuentan como estudiadas. Se puede deshacer desde la asignatura.</span></button>
+    <button class="ghost" data-asgo="back" style="font-size:.9rem">Volver (el temporizador queda en pausa)</button></div>`;
+  el.querySelector('[data-asgo=next]').focus();
+}
+function asChoose(opt){
+  const a=asDlg;asDlg=null;renderAsDlg();if(!a||opt==='back')return render();
+  const T=state.timer;if(T&&T.sid===a.sid&&T.unit===a.uid){state.timer=null;clearTimeout(goalT);clearNotify()}
+  markDone(a.sid,a.h,a.uid);
+  const s=findS(a.sid),tp=s?.topics.find(t=>t.id===a.uid);
+  if(opt==='later'&&tp){tp.later=Date.now();save();render();return toast(`${fmtH(Math.round(a.h*60)/60)} apuntados · el resto vuelve al final (2ª vuelta)`)}
+  if(opt==='all')return completeUnit(a.sid,a.uid,true);
+  stopToast(a.sid,a.uid,a.h);
 }
 /* Corregir el tiempo del temporizador (p. ej. si olvidaste reanudarlo). Parte del tiempo que
    lleva el temporizador, no de lo que falta, y el cambio se suma al propio temporizador. */
@@ -576,7 +598,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.25.0';
+const APP_VERSION='1.25.1';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -853,7 +875,6 @@ function vHoy(){
   :`<h1>${day&&day.cap===0?'Hoy es <span class="hl">día libre</span>':'Nada pendiente para hoy'}</h1><span class="muted">${state.subjects.some(s=>s.exam&&s.topics.length)?'Disfruta. El plan sigue mañana.':'Añade la fecha del examen y el temario de tus asignaturas para generar el plan.'}</span>`}
   </header>`;
   if(ne)h+=`<div class="card" style="flex-direction:row;align-items:center;gap:12px"><span class="dot" style="background:${ne.color}"></span><div style="flex:1;min-width:0"><div class="eyebrow">Próximo examen</div><strong>${tx(ne.name)}</strong> <span class="muted">· ${esc(fmtDate(ne.exam))}${ne.time?' · '+esc(ne.time):''}</span></div><span class="chip exam">${until(ne.exam)}</span></div>`;
-  h+=afterStopBox();
   h+=warnBox(unmet);
   const pendingToday=items.some(it=>Math.max(0,it.h-(tl[it.sid]?.h||0))>=0.01);
   const exRun=state.timer?.unit==='__extra';
@@ -1156,9 +1177,7 @@ document.addEventListener('click',e=>{
   if('detailcopy' in ds)return copyDetail();
   if(ds.ucomplete){ucOpen=ds.usid+'|'+ds.ucomplete;return render()}
   if('uccancel' in ds){ucOpen=null;return render()}
-  if('asnext' in ds){afterStop=null;toast('Mañana sigues con este concepto');return render()}
-  if('aslater' in ds&&afterStop){const a=afterStop;afterStop=null;const tp=findS(a.sid)?.topics.find(t=>t.id===a.uid);if(tp){tp.later=Date.now();save()}toast('Lo que queda vuelve al final (2ª vuelta)');return render()}
-  if('asall' in ds&&afterStop){const a=afterStop;afterStop=null;return completeUnit(a.sid,a.uid)}
+  if(ds.asgo)return asChoose(ds.asgo);
   if(ds.ucall){ucOpen=null;return completeUnit(ds.usid,ds.ucall)}
   if(ds.ucpart){ucOpen=null;return completePart(ds.usid,ds.ucpart,+ds.h)}
   if(ds.uclater){ucOpen=null;const tp=findS(ds.usid)?.topics.find(t=>t.id===ds.uclater);if(tp)tp.later=Date.now();completePart(ds.usid,ds.uclater,+ds.h);return toast('Registrado. El resto vuelve al final (2ª vuelta)')}
