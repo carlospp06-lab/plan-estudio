@@ -394,7 +394,24 @@ function timerStop(){
   if(T.unit==='__extra'){const ms=tElapsed();if(ms>=60e3){if(T.start){T.acc=ms;T.start=null;clearTimeout(goalT);writeNow();timerNotify()}openExtra({sid:T.sid,min:Math.round(ms/60e3),day:T.day||today(),fromTimer:true});return}}
   const ms=tElapsed();state.timer=null;clearTimeout(goalT);writeNow();clearNotify();
   if(ms<60e3){toast('Menos de 1 minuto: no se registra');render();return}
-  markDone(T.sid,ms/3600e3,T.unit);
+  const h=ms/3600e3;markDone(T.sid,h,T.unit);
+  /* Si con esto has cumplido lo de hoy de ese concepto y aún le queda, se pregunta qué hacer con el resto. */
+  const s=findS(T.sid),u=T.unit&&s?units(s).find(x=>x.id===T.unit):null;
+  const nm=u?plainTx(u.name):s?plainTx(s.name):'';
+  if(u){const rest=Math.max(0,u.hours-u.studied);
+    if(rest>0.01&&T.goalH>0&&h>=T.goalH-1/60){afterStop={sid:T.sid,uid:T.unit,name:u.name,rest};render()}
+    toast(`${fmtH(Math.round(h*60)/60)} apuntados en ${nm}`+(rest>0.01?` · le quedan ${fmtH(rest)}`:' · concepto terminado'))}
+}
+/* Tras parar al cumplir lo de hoy: ¿seguir mañana con el concepto, dejar el resto para el final o darlo por dominado? */
+let afterStop=null;
+function afterStopBox(){
+  const a=afterStop;if(!a)return'';const s=findS(a.sid);const u=s&&units(s).find(x=>x.id===a.uid);
+  if(!u||u.hours-u.studied<=0.01){afterStop=null;return''}
+  const rest=u.hours-u.studied;
+  return `<section class="card session" style="--c:${s.color};gap:8px"><span class="eyebrow">Lo de hoy, hecho</span><strong class="tx">${tx(u.name)}</strong><span class="muted" style="font-size:.92rem">A este concepto le quedan <span class="num">${fmtH(rest)}</span>. ¿Qué hacemos con ellas?</span>
+    <button class="primary" data-asnext style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Seguir mañana con este concepto</span><span style="font-weight:400;font-size:.85rem;opacity:.85">Es lo que pasa si no eliges nada.</span></button>
+    ${a.uid!=='__rev'?`<button data-aslater style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Dejarlas para el final (2ª vuelta)</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">Mañana pasas al siguiente concepto; este vuelve cuando acabes los demás.</span></button>`:''}
+    <button data-asall style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Ya lo domino: quitarlas del plan</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">No cuentan como estudiadas. Se puede deshacer desde la asignatura.</span></button></section>`;
 }
 /* Corregir el tiempo del temporizador (p. ej. si olvidaste reanudarlo). Parte del tiempo que
    lleva el temporizador, no de lo que falta, y el cambio se suma al propio temporizador. */
@@ -559,7 +576,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.24.0';
+const APP_VERSION='1.25.0';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -836,6 +853,7 @@ function vHoy(){
   :`<h1>${day&&day.cap===0?'Hoy es <span class="hl">día libre</span>':'Nada pendiente para hoy'}</h1><span class="muted">${state.subjects.some(s=>s.exam&&s.topics.length)?'Disfruta. El plan sigue mañana.':'Añade la fecha del examen y el temario de tus asignaturas para generar el plan.'}</span>`}
   </header>`;
   if(ne)h+=`<div class="card" style="flex-direction:row;align-items:center;gap:12px"><span class="dot" style="background:${ne.color}"></span><div style="flex:1;min-width:0"><div class="eyebrow">Próximo examen</div><strong>${tx(ne.name)}</strong> <span class="muted">· ${esc(fmtDate(ne.exam))}${ne.time?' · '+esc(ne.time):''}</span></div><span class="chip exam">${until(ne.exam)}</span></div>`;
+  h+=afterStopBox();
   h+=warnBox(unmet);
   const pendingToday=items.some(it=>Math.max(0,it.h-(tl[it.sid]?.h||0))>=0.01);
   const exRun=state.timer?.unit==='__extra';
@@ -1138,6 +1156,9 @@ document.addEventListener('click',e=>{
   if('detailcopy' in ds)return copyDetail();
   if(ds.ucomplete){ucOpen=ds.usid+'|'+ds.ucomplete;return render()}
   if('uccancel' in ds){ucOpen=null;return render()}
+  if('asnext' in ds){afterStop=null;toast('Mañana sigues con este concepto');return render()}
+  if('aslater' in ds&&afterStop){const a=afterStop;afterStop=null;const tp=findS(a.sid)?.topics.find(t=>t.id===a.uid);if(tp){tp.later=Date.now();save()}toast('Lo que queda vuelve al final (2ª vuelta)');return render()}
+  if('asall' in ds&&afterStop){const a=afterStop;afterStop=null;return completeUnit(a.sid,a.uid)}
   if(ds.ucall){ucOpen=null;return completeUnit(ds.usid,ds.ucall)}
   if(ds.ucpart){ucOpen=null;return completePart(ds.usid,ds.ucpart,+ds.h)}
   if(ds.uclater){ucOpen=null;const tp=findS(ds.usid)?.topics.find(t=>t.id===ds.uclater);if(tp)tp.later=Date.now();completePart(ds.usid,ds.uclater,+ds.h);return toast('Registrado. El resto vuelve al final (2ª vuelta)')}
