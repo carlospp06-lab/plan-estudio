@@ -211,7 +211,10 @@ let tab='hoy', editing=null, storeMode='cargando';
 /* ---------- modelo de trabajo ---------- */
 const topicTotal=s=>s.topics.reduce((a,t)=>a+(+t.hours||0),0);
 const reviewHours=s=>s.noReview?0:s.topics.length?Math.max(1,Math.round(topicTotal(s)*0.15*2)/2):0;
-function units(s){const u=s.topics.map(t=>({id:t.id,name:t.name,hours:+t.hours||0,studied:+t.studied||0}));if(u.length&&!s.noReview)u.push({id:'__rev',name:'Repaso general',hours:reviewHours(s),studied:+s.reviewStudied||0});return u}
+/* Orden de estudio: los conceptos pospuestos ("dejar el resto para el final", t.later = marca de tiempo)
+   van detrás de los demás, en el orden en que se pospusieron, y antes del repaso general. */
+function orderedTopics(s){const a=s.topics.filter(t=>!t.later),b=s.topics.filter(t=>t.later).sort((x,y)=>x.later-y.later);return a.concat(b)}
+function units(s){const u=orderedTopics(s).map(t=>({id:t.id,name:t.later?t.name+' · 2ª vuelta':t.name,hours:+t.hours||0,studied:+t.studied||0}));if(u.length&&!s.noReview)u.push({id:'__rev',name:'Repaso general',hours:reviewHours(s),studied:+s.reviewStudied||0});return u}
 const remaining=s=>units(s).reduce((a,u)=>a+Math.max(0,u.hours-u.studied),0);
 const totalH=s=>units(s).reduce((a,u)=>a+u.hours,0);
 const findS=id=>state.subjects.find(s=>s.id===id);
@@ -293,7 +296,7 @@ function markDone(sid,h,first,day){
   const s=findS(sid), t=day||today();let left=h;const d=[];
   if(first&&first!=='__rev'){const tp=s.topics.find(x=>x.id===first);if(tp){const r=Math.max(0,(+tp.hours||0)-(+tp.studied||0));const a=Math.min(r,left);if(a>0){tp.studied=(+tp.studied||0)+a;d.push([tp.id,a]);left-=a}}}
   if(first==='__rev'&&!s.noReview&&left>1e-6){const r=Math.max(0,reviewHours(s)-(+s.reviewStudied||0));const a=Math.min(r,left);if(a>0){s.reviewStudied=(+s.reviewStudied||0)+a;d.push(['__rev',a]);left-=a}}
-  if(left>1e-6)for(const tp of s.topics){const r=Math.max(0,(+tp.hours||0)-(+tp.studied||0));if(r<=0)continue;const a=Math.min(r,left);tp.studied=(+tp.studied||0)+a;d.push([tp.id,a]);left-=a;if(left<=1e-6)break}
+  if(left>1e-6)for(const tp of orderedTopics(s)){const r=Math.max(0,(+tp.hours||0)-(+tp.studied||0));if(r<=0)continue;const a=Math.min(r,left);tp.studied=(+tp.studied||0)+a;d.push([tp.id,a]);left-=a;if(left<=1e-6)break}
   if(left>1e-6){s.reviewStudied=(+s.reviewStudied||0)+left;d.push(['__rev',left])}
   const L=(state.log[t]??={});if(L[sid]){L[sid].h+=h;L[sid].d.push(...d)}else L[sid]={h,d};
   logOpen=null;save();toast('Registrado: '+fmtH(h));render();
@@ -556,7 +559,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.23.0';
+const APP_VERSION='1.24.0';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -636,7 +639,7 @@ function mergeSubjects(list){
     if(!old&&!Array.isArray(raw.topics))continue;
     if(old){
       const prev=new Map(old.topics.map(t=>[normName(t.name),t]));
-      topics.forEach(t=>{const p=prev.get(normName(t.name));if(p){t.id=p.id;t.studied=Math.min(Math.max(+p.studied||0,+t.studied||0),t.hours)}});
+      topics.forEach(t=>{const p=prev.get(normName(t.name));if(p){t.id=p.id;t.studied=Math.min(Math.max(+p.studied||0,+t.studied||0),t.hours);if(p.later&&!t.later)t.later=p.later}});
       Object.assign(old,{...raw,id:old.id,color:old.color,reviewStudied:Math.max(+old.reviewStudied||0,+raw.reviewStudied||0),topics});
       updated.push(old.name);
     }else{
@@ -851,6 +854,7 @@ function vHoy(){
         ${(state.mastered||[]).map((m,k)=>m.date===t&&m.sid===s.id?`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px;font-size:.9rem"><span style="min-width:0"><span style="color:var(--ok);font-weight:700">✓ Completado:</span> ${tx(m.name)}</span><button class="ghost" data-uundo="${k}" style="min-height:0;padding:2px 4px;font-size:.85rem;text-decoration:underline">Deshacer</button></div>`:'').join('')}
         ${tps.length?`<ul class="clist">${tps.map(x=>`<li><div class="row" style="gap:6px;justify-content:space-between;flex-wrap:nowrap"><strong style="min-width:0" class="tx">${tx(x.u.name)}</strong><span class="num muted" style="white-space:nowrap">${fmtH(x.h)}</span></div>${x.t?.kind||x.t?.importance?`<div class="row" style="gap:6px">${kindChip(x.t)}${impDots(x.t)}</div>`:''}${x.t?.focus||x.t?.where?`<div class="readable" role="button" tabindex="0" data-detail="${x.u.id}" data-dsid="${s.id}" aria-label="Leer en grande: ${esc(plainTx(x.u.name))}">${x.t?.focus?`<span class="topics tx" style="display:block">${tx(x.t.focus)}</span>`:''}${x.t?.where?`<span class="where tx" style="display:block">Apuntes: ${tx(x.t.where)}</span>`:''}<span class="readhint">Toca para leerlo en grande ↗</span></div>`:''}${timerBlock(s,x.u.id,Math.round(x.h*60)/60,x.u.name)}${ucOpen===s.id+'|'+x.u.id?(()=>{const rest=Math.max(0,x.u.hours-x.u.studied);const tR=state.timer?.sid===s.id&&(state.timer.unit||null)===x.u.id;return `<div class="stack" style="gap:8px;border:1px dashed var(--line);border-radius:10px;padding:10px"><span class="eyebrow">¿Qué has terminado?</span>
             <button class="primary" data-ucpart="${x.u.id}" data-usid="${s.id}" data-h="${x.h}" style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Lo de hoy · ${fmtH(x.h)}</span><span style="font-weight:400;font-size:.85rem;opacity:.85">Cuenta como estudiado${tR?' (incluye el temporizador)':''}. ${rest-x.h>0.01?'Lo que queda del concepto ('+fmtH(rest-x.h)+') sigue en el plan.':'Con esto acabas el concepto.'}</span></button>
+            ${rest-x.h>0.01&&x.u.id!=='__rev'?`<button data-uclater="${x.u.id}" data-usid="${s.id}" data-h="${x.h}" style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Lo de hoy y dejar el resto para el final</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">Cuenta ${fmtH(x.h)} como estudiado y sus ${fmtH(rest-x.h)} vuelven cuando acabes los demás conceptos (2ª vuelta). Pasas al siguiente.</span></button>`:''}
             <button data-ucall="${x.u.id}" data-usid="${s.id}" style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Todo el concepto · ${fmtH(rest)}</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">Ya lo dominas: sale del plan sin contar como tiempo estudiado.</span></button>
             <button class="ghost" data-uccancel>Cancelar</button></div>`})():`<button class="ghost" data-ucomplete="${x.u.id}" data-usid="${s.id}" style="align-self:stretch;min-height:40px;border:1px dashed var(--line)">✓ Completar</button>`}</li>`).join('')}</ul>`:''}
         <div class="row" style="justify-content:space-between"><span class="muted" style="font-size:.85rem">${s.exam===t?'Repaso antes del examen de las '+esc(s.time):'Examen '+until(s.exam)}</span>
@@ -875,7 +879,7 @@ function openExtra(o){
   exD={sid,min:o.min||'',day:o.day||today(),tid:o.tid||firstPending(findS(sid)),fromTimer:!!o.fromTimer};
   renderExtra();
 }
-const firstPending=s=>s?.topics.find(t=>(+t.hours||0)-(+t.studied||0)>0.004)?.id||'__order';
+const firstPending=s=>s&&orderedTopics(s).find(t=>(+t.hours||0)-(+t.studied||0)>0.004)?.id||'__order';
 function extraCands(t){return state.subjects.filter(s=>!s.archived&&s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>0))).sort((a,b)=>a.exam.localeCompare(b.exam))}
 function closeExtra(){exD=null;$('#extra').hidden=true;document.body.style.overflow='';render()}
 function renderExtra(){
@@ -1019,7 +1023,7 @@ function renderSheet(){
   <section class="card"><div class="row" style="justify-content:space-between"><h2>${s.analysis?'Conceptos a dominar':'Temario'}</h2><span class="num muted">${fmtH(tot)}${reviewHours(s)?' + repaso '+fmtH(reviewHours(s)):''}</span></div>
   ${s.analysis?'<span class="muted" style="font-size:.85rem">Ordenados en el orden en que conviene estudiarlos.</span>':''}
   ${s.topics.length?`<div class="row muted" style="font-size:.75rem;justify-content:flex-end;gap:4px"><span>Horas estimadas</span></div>`:''}
-  ${s.topics.map(t=>`<div class="topic"><input type="checkbox" data-tdone="${t.id}" ${(+t.studied||0)>=(+t.hours||0)&&t.hours>0?'checked':''} aria-label="Concepto terminado"><div class="nm tx">${tx(t.name)}${t.kind||t.importance?`<div class="row" style="gap:6px;margin-top:4px">${kindChip(t)}${impDots(t)}</div>`:''}${t.freq?`<small class="tx">En exámenes: ${tx(t.freq)}</small>`:''}${t.focus?`<details><summary>Qué dominar</summary><div class="readable" role="button" tabindex="0" data-detail="${t.id}" data-dsid="${s.id}"><p class="tx">${tx(t.focus)}</p>${t.where?`<p class="where tx">Apuntes: ${tx(t.where)}</p>`:''}<span class="readhint">Toca para leerlo en grande ↗</span></div></details>`:''}${t.studied>0?`<small>${fmtH(Math.min(t.studied,t.hours))} estudiadas</small>`:''}</div><input id="th-${t.id}" type="number" min="0.5" step="0.5" value="${t.hours}" data-th="${t.id}" aria-label="Horas para ${esc(plainTx(t.name))}"><button class="ghost" data-tdel="${t.id}" aria-label="Quitar tema">✕</button></div>`).join('')||'<span class="muted">Todavía no hay temas.</span>'}
+  ${s.topics.map(t=>`<div class="topic"><input type="checkbox" data-tdone="${t.id}" ${(+t.studied||0)>=(+t.hours||0)&&t.hours>0?'checked':''} aria-label="Concepto terminado"><div class="nm tx">${tx(t.name)}${t.kind||t.importance?`<div class="row" style="gap:6px;margin-top:4px">${kindChip(t)}${impDots(t)}</div>`:''}${t.freq?`<small class="tx">En exámenes: ${tx(t.freq)}</small>`:''}${t.focus?`<details><summary>Qué dominar</summary><div class="readable" role="button" tabindex="0" data-detail="${t.id}" data-dsid="${s.id}"><p class="tx">${tx(t.focus)}</p>${t.where?`<p class="where tx">Apuntes: ${tx(t.where)}</p>`:''}<span class="readhint">Toca para leerlo en grande ↗</span></div></details>`:''}${t.studied>0?`<small>${fmtH(Math.min(t.studied,t.hours))} estudiadas</small>`:''}${t.later&&t.studied<t.hours?`<div class="row" style="gap:6px;margin-top:4px"><span class="chip">Pospuesto al final · 2ª vuelta</span><button class="ghost" data-tlater="${t.id}" style="min-height:32px;padding:2px 4px;font-size:.85rem;text-decoration:underline">Devolver a su sitio</button></div>`:''}</div><input id="th-${t.id}" type="number" min="0.5" step="0.5" value="${t.hours}" data-th="${t.id}" aria-label="Horas para ${esc(plainTx(t.name))}"><button class="ghost" data-tdel="${t.id}" aria-label="Quitar tema">✕</button></div>`).join('')||'<span class="muted">Todavía no hay temas.</span>'}
   <label class="f" for="newtopics">Añadir temas <span class="muted" style="font-weight:400">uno por línea, o pega el índice del temario tal cual</span></label>
   <textarea id="newtopics" placeholder="Tema 1. Semiconductores&#10;Tema 2. El diodo&#10;Tema 3. Transistor BJT">${esc(draft)}</textarea>
   <div class="row"><button data-addtopics>Añadir tal cual</button><button class="mark" data-ai>Dividir y estimar horas</button></div>
@@ -1136,6 +1140,7 @@ document.addEventListener('click',e=>{
   if('uccancel' in ds){ucOpen=null;return render()}
   if(ds.ucall){ucOpen=null;return completeUnit(ds.usid,ds.ucall)}
   if(ds.ucpart){ucOpen=null;return completePart(ds.usid,ds.ucpart,+ds.h)}
+  if(ds.uclater){ucOpen=null;const tp=findS(ds.usid)?.topics.find(t=>t.id===ds.uclater);if(tp)tp.later=Date.now();completePart(ds.usid,ds.uclater,+ds.h);return toast('Registrado. El resto vuelve al final (2ª vuelta)')}
   if(ds.uundo!=null)return uncompleteUnit(+ds.uundo);
   if('tadj' in ds)return tAdj!=null?(tAdj=null,render()):timerAdjOpen();
   if(ds.tadjstep)return timerAdjStep(+ds.tadjstep);
@@ -1162,6 +1167,7 @@ document.addEventListener('click',e=>{
   if('prioauto' in ds){s.priorityAuto=true;save();return renderSheet()}
   if(ds.color){s.color=ds.color;save();return renderSheet()}
   if(ds.muundo!=null){uncompleteUnit(+ds.muundo);return renderSheet()}
+  if(ds.tlater){const t=s.topics.find(x=>x.id===ds.tlater);if(t)delete t.later;save();toast('Concepto devuelto a su sitio');return renderSheet()}
   if(ds.tdel){s.topics=s.topics.filter(t=>t.id!==ds.tdel);save();return renderSheet()}
   if('addtopics' in ds)return addTopicsManual();
   if('ai' in ds)return runAI();
