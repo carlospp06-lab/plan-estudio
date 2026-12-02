@@ -316,6 +316,15 @@ function completeUnit(sid,uid){
   if(tp)tp.studied=+tp.hours||0;else s.reviewStudied=reviewHours(s);
   save();toast('✓ Completado: '+name);render();
 }
+/* Terminar solo lo que tocaba hoy de un concepto: cuenta como estudiado (si el temporizador de ese
+   concepto está en marcha, se usa su tiempo; si fue menos, se completa hasta lo de hoy). El resto del
+   concepto sigue en el plan. */
+let ucOpen=null;
+function completePart(sid,uid,h){
+  const T=state.timer;let got=0;
+  if(T&&T.sid===sid&&(T.unit||null)===(uid||null)){got=tElapsed()/3600e3;state.timer=null;clearTimeout(goalT);clearNotify()}
+  markDone(sid,Math.max(got,+h||0),uid);
+}
 function uncompleteUnit(k){
   const m=state.mastered?.[k];if(!m)return;const s=findS(m.sid);
   if(s){if(m.uid==='__rev')s.reviewStudied=Math.max(0,(+s.reviewStudied||0)-m.h);else{const tp=s.topics.find(x=>x.id===m.uid);if(tp)tp.studied=Math.max(0,(+tp.studied||0)-m.h)}}
@@ -547,7 +556,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.22.0';
+const APP_VERSION='1.23.0';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -840,7 +849,10 @@ function vHoy(){
         ${isDone&&dH>it.h+0.01?`<span class="muted" style="font-size:.9rem">Has hecho <span class="num">${fmtH(dH)}</span>, más de lo previsto</span>`:''}
         ${(()=>{const T=state.timer;if(!T||T.sid!==s.id||T.unit==='__extra')return'';if(T.unit&&tps.some(x=>x.u.id===T.unit))return'';return `${T.uname?`<strong class="tx">${tx(T.uname)}</strong>`:''}`+timerBlock(s,T.unit,T.goalH,T.uname)})()}
         ${(state.mastered||[]).map((m,k)=>m.date===t&&m.sid===s.id?`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px;font-size:.9rem"><span style="min-width:0"><span style="color:var(--ok);font-weight:700">✓ Completado:</span> ${tx(m.name)}</span><button class="ghost" data-uundo="${k}" style="min-height:0;padding:2px 4px;font-size:.85rem;text-decoration:underline">Deshacer</button></div>`:'').join('')}
-        ${tps.length?`<ul class="clist">${tps.map(x=>`<li><div class="row" style="gap:6px;justify-content:space-between;flex-wrap:nowrap"><strong style="min-width:0" class="tx">${tx(x.u.name)}</strong><span class="num muted" style="white-space:nowrap">${fmtH(x.h)}</span></div>${x.t?.kind||x.t?.importance?`<div class="row" style="gap:6px">${kindChip(x.t)}${impDots(x.t)}</div>`:''}${x.t?.focus||x.t?.where?`<div class="readable" role="button" tabindex="0" data-detail="${x.u.id}" data-dsid="${s.id}" aria-label="Leer en grande: ${esc(plainTx(x.u.name))}">${x.t?.focus?`<span class="topics tx" style="display:block">${tx(x.t.focus)}</span>`:''}${x.t?.where?`<span class="where tx" style="display:block">Apuntes: ${tx(x.t.where)}</span>`:''}<span class="readhint">Toca para leerlo en grande ↗</span></div>`:''}${timerBlock(s,x.u.id,Math.round(x.h*60)/60,x.u.name)}<button class="ghost" data-ucomplete="${x.u.id}" data-usid="${s.id}" style="align-self:stretch;min-height:40px;border:1px dashed var(--line)">✓ Completar</button></li>`).join('')}</ul>`:''}
+        ${tps.length?`<ul class="clist">${tps.map(x=>`<li><div class="row" style="gap:6px;justify-content:space-between;flex-wrap:nowrap"><strong style="min-width:0" class="tx">${tx(x.u.name)}</strong><span class="num muted" style="white-space:nowrap">${fmtH(x.h)}</span></div>${x.t?.kind||x.t?.importance?`<div class="row" style="gap:6px">${kindChip(x.t)}${impDots(x.t)}</div>`:''}${x.t?.focus||x.t?.where?`<div class="readable" role="button" tabindex="0" data-detail="${x.u.id}" data-dsid="${s.id}" aria-label="Leer en grande: ${esc(plainTx(x.u.name))}">${x.t?.focus?`<span class="topics tx" style="display:block">${tx(x.t.focus)}</span>`:''}${x.t?.where?`<span class="where tx" style="display:block">Apuntes: ${tx(x.t.where)}</span>`:''}<span class="readhint">Toca para leerlo en grande ↗</span></div>`:''}${timerBlock(s,x.u.id,Math.round(x.h*60)/60,x.u.name)}${ucOpen===s.id+'|'+x.u.id?(()=>{const rest=Math.max(0,x.u.hours-x.u.studied);const tR=state.timer?.sid===s.id&&(state.timer.unit||null)===x.u.id;return `<div class="stack" style="gap:8px;border:1px dashed var(--line);border-radius:10px;padding:10px"><span class="eyebrow">¿Qué has terminado?</span>
+            <button class="primary" data-ucpart="${x.u.id}" data-usid="${s.id}" data-h="${x.h}" style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Lo de hoy · ${fmtH(x.h)}</span><span style="font-weight:400;font-size:.85rem;opacity:.85">Cuenta como estudiado${tR?' (incluye el temporizador)':''}. ${rest-x.h>0.01?'Lo que queda del concepto ('+fmtH(rest-x.h)+') sigue en el plan.':'Con esto acabas el concepto.'}</span></button>
+            <button data-ucall="${x.u.id}" data-usid="${s.id}" style="flex-direction:column;align-items:flex-start;text-align:left;gap:2px"><span>Todo el concepto · ${fmtH(rest)}</span><span style="font-weight:400;font-size:.85rem;color:var(--muted)">Ya lo dominas: sale del plan sin contar como tiempo estudiado.</span></button>
+            <button class="ghost" data-uccancel>Cancelar</button></div>`})():`<button class="ghost" data-ucomplete="${x.u.id}" data-usid="${s.id}" style="align-self:stretch;min-height:40px;border:1px dashed var(--line)">✓ Completar</button>`}</li>`).join('')}</ul>`:''}
         <div class="row" style="justify-content:space-between"><span class="muted" style="font-size:.85rem">${s.exam===t?'Repaso antes del examen de las '+esc(s.time):'Examen '+until(s.exam)}</span>
         ${isDone&&logOpen!==s.id?`<button class="ghost" data-undo="${s.id}">✓ Hecho · Deshacer</button>`:''}</div>
         ${logOpen===s.id?`<div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:10px"><span class="eyebrow">¿Cuánto has estudiado?</span>
@@ -1014,6 +1026,7 @@ function renderSheet(){
   <span class="muted" style="font-size:.85rem">«Dividir y estimar» agrupa los apartados en temas y calcula las horas según la dificultad y los apartados de cada tema. Funciona sin conexión.</span>
   <div id="aimsg" class="muted" style="font-size:.9rem"></div></section>
   ${s.omitted?.length?`<section class="card"><h2>Lo que puedes saltarte</h2><span class="muted" style="font-size:.9rem">Partes del temario que no han aparecido en los exámenes analizados. Échales un vistazo solo si te sobra tiempo.</span><ul class="omit">${s.omitted.map(o=>`<li class="tx">${tx(o)}</li>`).join('')}</ul></section>`:''}
+  ${(()=>{const ms=(state.mastered||[]).map((m,k)=>({m,k})).filter(o=>o.m.sid===s.id);return ms.length?`<section class="card" style="gap:6px"><span class="eyebrow">Completados como dominados</span><span class="muted" style="font-size:.85rem">Últimos 7 días. «Deshacer» los devuelve al plan.</span>${ms.map(({m,k})=>`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px;border-top:1px solid var(--line);padding-top:6px"><span style="min-width:0;font-size:.92rem"><span class="tx">${tx(m.name)}</span> <span class="muted num" style="white-space:nowrap">· ${esc(fmtDate(m.date,{day:'numeric',month:'short'}))} · ${fmtH(m.h)}</span></span><button class="ghost" data-muundo="${k}" style="min-height:36px;text-decoration:underline">Deshacer</button></div>`).join('')}</section>`:''})()}
   <section class="card" style="gap:8px"><span class="eyebrow">${s.archived?'Asignatura archivada':'Archivar'}</span><span class="muted" style="font-size:.9rem">${s.archived?'No cuenta en el plan. Al desarchivarla vuelve a la lista con todo su progreso.':'La quita de la lista y del plan, pero conserva temas y progreso. La verás en «Archivadas».'}</span><button data-archive="${s.archived?0:1}">${s.archived?'↩ Desarchivar':'🗄 Archivar asignatura'}</button></section>
   <div id="delbox"><button class="danger" data-delsub>Eliminar asignatura</button></div>
   </main>`;
@@ -1119,7 +1132,10 @@ document.addEventListener('click',e=>{
   if('exdiscard' in ds){if(!confirm('¿Descartar el tiempo del temporizador sin apuntarlo?'))return;state.timer=null;clearTimeout(goalT);writeNow();clearNotify();exD=null;$('#extra').hidden=true;document.body.style.overflow='';toast('Temporizador descartado');render();return}
   if('detailclose' in ds)return closeDetail();
   if('detailcopy' in ds)return copyDetail();
-  if(ds.ucomplete)return completeUnit(ds.usid,ds.ucomplete);
+  if(ds.ucomplete){ucOpen=ds.usid+'|'+ds.ucomplete;return render()}
+  if('uccancel' in ds){ucOpen=null;return render()}
+  if(ds.ucall){ucOpen=null;return completeUnit(ds.usid,ds.ucall)}
+  if(ds.ucpart){ucOpen=null;return completePart(ds.usid,ds.ucpart,+ds.h)}
   if(ds.uundo!=null)return uncompleteUnit(+ds.uundo);
   if('tadj' in ds)return tAdj!=null?(tAdj=null,render()):timerAdjOpen();
   if(ds.tadjstep)return timerAdjStep(+ds.tadjstep);
@@ -1145,6 +1161,7 @@ document.addEventListener('click',e=>{
   if(ds.prio){s.priority=+ds.prio;s.priorityAuto=false;save();return renderSheet()}
   if('prioauto' in ds){s.priorityAuto=true;save();return renderSheet()}
   if(ds.color){s.color=ds.color;save();return renderSheet()}
+  if(ds.muundo!=null){uncompleteUnit(+ds.muundo);return renderSheet()}
   if(ds.tdel){s.topics=s.topics.filter(t=>t.id!==ds.tdel);save();return renderSheet()}
   if('addtopics' in ds)return addTopicsManual();
   if('ai' in ds)return runAI();
