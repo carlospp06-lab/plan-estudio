@@ -616,7 +616,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.26.3';
+const APP_VERSION='1.26.4';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -921,7 +921,7 @@ function vHoy(){
         ${logOpen===s.id?`<div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:10px"><span class="eyebrow">¿Cuánto has estudiado?</span>
           <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><button data-lstep="-0.25" aria-label="15 minutos menos" style="flex:none;white-space:nowrap;padding-inline:12px">−15'</button><span class="num" style="font-size:1.25rem;white-space:nowrap;text-align:center;flex:1">${fmtH(logVal)}</span><button data-lstep="0.25" aria-label="15 minutos más" style="flex:none;white-space:nowrap;padding-inline:12px">+15'</button></div>
           <div class="row"><button class="primary" data-lsave="${s.id}" style="flex:1">Guardar</button><button class="ghost" data-lcancel>Cancelar</button></div></div>`
-        :!isDone?`<div class="row">${dH>0?`<button class="ghost" data-undo="${s.id}">Deshacer</button>`:''}${state.timer?.sid===s.id?`<button data-tadj style="flex:1">Corregir temporizador</button>`:`<button data-logopen="${s.id}" data-h="${left}" style="flex:1">Registrar tiempo</button>`}<button class="primary" data-done="${s.id}" data-h="${left}" style="flex:1">${dH>0?'Completar':'Hecho'}</button></div>`:''}
+        :!isDone&&dH>0?`<div class="row"><button class="ghost" data-undo="${s.id}">Deshacer lo de hoy</button></div>`:''}
       </article>`}`}
     h+=`</section>`}
   if(extraCands(t).length)h+=`<button class="ghost" data-exopen style="align-self:flex-start;text-decoration:underline">＋ Apuntar estudio extra a mano</button>`;
