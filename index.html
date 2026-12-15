@@ -254,11 +254,13 @@ function examWindow(s,d){
 }
 /* El día del examen se puede estudiar (temporizador, extra, apuntar a mano) hasta la hora del examen. */
 function beforeExam(s,t){if(s.exam!==t||t!==today())return false;const T=hourOf(s.time);return T==null||nowParts().h<T}
+/* Tiempo de hoy que cuenta para el plan del día: el estudio extra (L.extra) no descuenta lo que te toca hoy. */
+function planH(L){return L?Math.max(0,(+L.h||0)-(+L.extra||0)):0}
 function buildPlan(){
   const t=today(), H=state.settings.hours, margin=state.settings.margin;
   const subs=state.subjects.filter(s=>!s.archived&&s.exam&&s.topics.length&&(s.exam>t||(s.exam===t&&examWindow(s,t)>=0.25)));
   const rem={}, tl=state.log[t]||{};
-  subs.forEach(s=>rem[s.id]=remaining(s)+(tl[s.id]?.h||0));
+  subs.forEach(s=>rem[s.id]=remaining(s)+planH(tl[s.id]));
   const last=subs.reduce((m,s)=>{const e=examWindow(s,s.exam)>=0.25?addDays(s.exam,1):s.exam;return e>m?e:m},t);
   const left=(s,d)=>{let n=0;for(let x=d;x<s.exam;x=addDays(x,1))if(H[dow(x)]>0)n++;if(H[dow(s.exam)]>0&&examWindow(s,s.exam)>=0.25)n++;return n};
   const days=[];
@@ -353,6 +355,15 @@ function uncompleteUnit(k){
   if(s){if(m.uid==='__rev')s.reviewStudied=Math.max(0,(+s.reviewStudied||0)-m.h);else{const tp=s.topics.find(x=>x.id===m.uid);if(tp)tp.studied=Math.max(0,(+tp.studied||0)-m.h)}}
   state.mastered.splice(k,1);save();toast('Deshecho: '+m.name);render();
 }
+/* Deshacer el último estudio extra apuntado hoy en una asignatura (o todo el extra de hoy si es antiguo). */
+function undoExtra(sid){
+  const t=today(),L=state.log[t]?.[sid],s=findS(sid);if(!L||!(L.extra>0)||!s)return;
+  let parts;if(L.xs?.length)parts=L.xs.pop();else{let need=L.extra;parts=[];for(let i=L.d.length-1;i>=0&&need>1e-6;i--){const [id,a]=L.d[i];const g=Math.min(a,need);parts.push([id,g]);need-=g}}
+  let tot=0;for(const [id,a] of parts){tot+=a;if(id==='__rev')s.reviewStudied=Math.max(0,(+s.reviewStudied||0)-a);else{const tp=s.topics.find(x=>x.id===id);if(tp)tp.studied=Math.max(0,(+tp.studied||0)-a)}
+    for(let i=L.d.length-1;i>=0;i--)if(L.d[i][0]===id){const g=Math.min(L.d[i][1],a);L.d[i][1]-=g;if(L.d[i][1]<1e-6)L.d.splice(i,1);break}}
+  L.h=Math.max(0,L.h-tot);L.extra=Math.max(0,L.extra-tot);if(L.h<1e-6)delete state.log[t][sid];
+  save();toast('Estudio extra deshecho: '+fmtH(Math.round(tot*60)/60));render();
+}
 function undoDone(sid){
   const t=today(),e=state.log[t]?.[sid];if(!e)return;const s=findS(sid);
   if(s)e.d.forEach(([id,a])=>{if(id==='__rev')s.reviewStudied=Math.max(0,(+s.reviewStudied||0)-a);else{const tp=s.topics.find(x=>x.id===id);if(tp)tp.studied=Math.max(0,(+tp.studied||0)-a)}});
@@ -365,7 +376,7 @@ function undoDone(sid){
 let tickT=null, goalT=null;
 const tElapsed=()=>{const T=state.timer;if(!T)return 0;return (T.acc||0)+(T.start?Date.now()-T.start:0)};
 const fmtClock=ms=>{const t=Math.max(0,Math.floor(ms/1000)),h=Math.floor(t/3600),m=Math.floor(t%3600/60),x=t%60;return (h?h+':'+String(m).padStart(2,'0'):String(m).padStart(2,'0'))+':'+String(x).padStart(2,'0')};
-function todayLeft(sid){const it=(buildPlan().days[0]?.items||[]).find(x=>x.sid===sid);if(!it)return 0;return Math.max(0,it.h-(state.log[today()]?.[sid]?.h||0))}
+function todayLeft(sid){const it=(buildPlan().days[0]?.items||[]).find(x=>x.sid===sid);if(!it)return 0;return Math.max(0,it.h-planH(state.log[today()]?.[sid]))}
 async function swReg(){try{return 'serviceWorker' in navigator?await navigator.serviceWorker.getRegistration():null}catch(e){return null}}
 async function notify(title,body,opts={}){title=plainTx(title);body=plainTx(body);
   if(!('Notification' in window)||Notification.permission!=='granted')return;
@@ -514,14 +525,14 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 /* ---------- reparto del día (porcentajes) ----------
    El total del día se mantiene: al subir una asignatura 15 min se quitan a otra. */
 let splitDate=null, splitDraft=null, splitTotal=0, splitMin={}, splitMax={};
-function splitCandidates(d){return state.subjects.filter(s=>!s.archived&&s.exam&&s.topics.length&&(s.exam>d||(s.exam===d&&examWindow(s,d)>=0.25))&&(remaining(s)+(d===today()?(state.log[today()]?.[s.id]?.h||0):0))>0.01)}
+function splitCandidates(d){return state.subjects.filter(s=>!s.archived&&s.exam&&s.topics.length&&(s.exam>d||(s.exam===d&&examWindow(s,d)>=0.25))&&(remaining(s)+(d===today()?planH(state.log[today()]?.[s.id]):0))>0.01)}
 function openSplit(d){
   const day=buildPlan().days.find(x=>x.date===d);if(!day||!day.cap){toast('Ese día no tienes horas de estudio');return}
   splitDate=d;splitDraft={};splitMin={};splitMax={};splitPending=null;splitEdit=null;splitPctEdit=null;
   const tl=d===today()?(state.log[d]||{}):{};
   for(const s of splitCandidates(d)){
     splitDraft[s.id]=day.items.find(i=>i.sid===s.id)?.h||0;
-    splitMin[s.id]=Math.ceil((tl[s.id]?.h||0)*4)/4;
+    splitMin[s.id]=Math.ceil(planH(tl[s.id])*4)/4;
     splitMax[s.id]=remaining(s)+(tl[s.id]?.h||0);
   }
   splitTotal=Object.values(splitDraft).reduce((a,b)=>a+b,0);
@@ -616,7 +627,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.28.1';
+const APP_VERSION='1.28.2';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -886,7 +897,7 @@ function vHoy(){
   const t=today();
   if(!state.subjects.length)return emptyState();
   const {days,unmet}=buildPlan();const day=days[0];const items=day?.items||[];
-  const tl=state.log[t]||{};const total=items.reduce((a,x)=>a+x.h,0);const done=items.reduce((a,x)=>a+Math.min(x.h,tl[x.sid]?.h||0),0);
+  const tl=state.log[t]||{};const total=items.reduce((a,x)=>a+x.h,0);const done=items.reduce((a,x)=>a+Math.min(x.h,planH(tl[x.sid])),0);
   const ne=nextExam();
   let h=`<header class="stack" style="gap:6px"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="eyebrow">${esc(fmtDate(t,{weekday:'long',day:'numeric',month:'long'}))}</span>${day&&day.cap?splitButton(t,items):''}</div>
   ${items.length?`<h1>Hoy toca <span class="hl">${fmtH(total)}</span></h1><div class="bar" aria-hidden="true"><span style="width:${total?done/total*100:0}%;background:var(--ok)"></span></div><span class="muted">Hecho: <span class="num">${fmtH(done)}</span> de <span class="num">${fmtH(total)}</span></span>`
@@ -899,7 +910,7 @@ function vHoy(){
   if(!pendingToday)h+=extraBlock(t);else if(exRun)h+=extraBlock(t,true);
   if(items.length){const allFold=items.every(it=>state.settings.fold?.[it.sid]);
     h+=`<section class="stack"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h2>Sesiones de hoy</h2>${items.length>1?`<button class="ghost" data-foldall="${allFold?0:1}" style="font-size:.9rem;text-decoration:underline;white-space:nowrap">${allFold?'Desplegar todas':'Plegar todas'}</button>`:''}</div>`;
-    for(const it of items){const s=findS(it.sid);const dH=tl[it.sid]?.h||0;const left=Math.max(0,it.h-dH);const isDone=left<0.01;
+    for(const it of items){const s=findS(it.sid);const dH=planH(tl[it.sid]);const left=Math.max(0,it.h-dH);const isDone=left<0.01;
       const tps=isDone?[]:topicsSlice(s,0,left,true);
       const fold=!!state.settings.fold?.[s.id];const run=state.timer?.sid===s.id&&state.timer?.unit!=='__extra';
       h+=`<article class="card session ${isDone?'done':''}" style="--c:${s.color}">
@@ -934,7 +945,7 @@ function openExtra(o){
   const cand=extraCands(today()).concat(o.sid&&!extraCands(today()).some(x=>x.id===o.sid)?[findS(o.sid)].filter(Boolean):[]);
   if(!cand.length){toast('No hay asignaturas con examen pendiente');return}
   const sid=o.sid||cand[0].id;
-  exD={sid,min:o.min||'',day:o.day||today(),fromTimer:!!o.fromTimer,order:false,manual:false,sel:[],alloc:{}};exPick(o.tid||firstPending(findS(sid)));
+  exD={sid,min:o.min||'',day:o.day||today(),fromTimer:!!o.fromTimer,order:false,manual:false,sel:[],alloc:{}};if(o.tid)exPick(o.tid);
   renderExtra();
 }
 const firstPending=s=>s&&orderedTopics(s).find(t=>(+t.hours||0)-(+t.studied||0)>0.004)?.id||'__order';
@@ -969,11 +980,13 @@ function saveExtra(){
   if(!(min>0)){toast('Escribe los minutos');$('#ex-min')?.focus();return}
   const {sid,day,fromTimer}=exD;
   let parts;
-  if(exD.order||!exD.sel.length)parts=[[null,min]];
+  if(!exD.order&&!exD.sel.length){toast('Marca a qué concepto va el tiempo');return}
+  if(exD.order)parts=[[null,min]];
   else{if(exD.sel.length===1)parts=[[exD.sel[0],min]];else{if(!exD.manual)exAuto();parts=exD.sel.map(id=>[id,Math.round(+exD.alloc[id]||0)]).filter(x=>x[1]>0);const sum=parts.reduce((a,x)=>a+x[1],0);if(sum!==min){toast(`El reparto suma ${sum} min y son ${min}`);return}}}
   if(fromTimer){state.timer=null;clearTimeout(goalT);clearNotify()}
+  const n0=state.log[day]?.[sid]?.d.length||0;
   for(const [tid,m] of parts)markDone(sid,m/60,tid,day);
-  const L=state.log[day]?.[sid];if(L){L.extra=(L.extra||0)+min/60}
+  const L=state.log[day]?.[sid];if(L){L.extra=(L.extra||0)+min/60;(L.xs??=[]).push(L.d.slice(n0))}
   writeNow();
   const s=findS(sid),nm=id=>plainTx(s?.topics.find(x=>x.id===id)?.name||'');
   exD=null;$('#extra').hidden=true;document.body.style.overflow='';
@@ -994,7 +1007,7 @@ function extraBlock(t,running,only,bottom){
     <div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:10px;--c:${sel.color}">
       ${!running&&cand.length>1?'<span class="eyebrow">2 · Temporizador</span>':''}
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><span class="row" style="gap:8px;flex-wrap:nowrap;min-width:0"><span class="dot" style="background:${sel.color}"></span><strong class="tx" style="min-width:0">${tx(sel.name)}</strong></span><span class="muted" style="font-size:.85rem;white-space:nowrap">Examen ${until(sel.exam)}</span></div>
-      ${ex>0?`<span class="muted" style="font-size:.85rem">Extra hoy: <span class="num">${fmtH(ex)}</span></span>`:''}
+      ${ex>0?`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><span class="muted" style="font-size:.85rem">Extra hoy: <span class="num">${fmtH(Math.round(ex*60)/60)}</span></span>${running?'':`<button class="ghost" data-exundo="${sel.id}" style="min-height:32px;padding:2px 4px;font-size:.85rem;text-decoration:underline">Deshacer el último extra</button>`}</div>`:''}
       ${running?timerBlock(sel,'__extra',0,'Estudio extra'):`<button class="mark" data-tstart="${sel.id}" data-tunit="__extra" data-tgoalh="0" data-tuname="Estudio extra">▶ Empezar estudio extra</button>`}
       <span class="muted" style="font-size:.85rem">${running?'Al pararlo':'3 · Al pararlo'} eliges a qué concepto va el tiempo, o lo repartes entre varios.</span>
       ${running?'':`<button class="ghost" data-exopen="${sel.id}" style="align-self:flex-start;min-height:32px;padding:2px 0;font-size:.9rem;text-decoration:underline">Apuntar a mano, sin temporizador (hoy o ayer)</button>`}
@@ -1209,6 +1222,7 @@ document.addEventListener('click',e=>{
   if(ds.exday){exD.min=$('#ex-min')?.value||exD.min;exD.day=ds.exday;return renderExtra()}
   if('exsave' in ds)return saveExtra();
   if('exauto' in ds){exAuto();return renderExtra()}
+  if(ds.exundo)return undoExtra(ds.exundo);
   if(ds.exsel){exSel=ds.exsel;return render()}
   if('exdiscard' in ds){if(!confirm('¿Descartar el tiempo del temporizador sin apuntarlo?'))return;state.timer=null;clearTimeout(goalT);writeNow();clearNotify();exD=null;$('#extra').hidden=true;document.body.style.overflow='';toast('Temporizador descartado');render();return}
   if('detailclose' in ds)return closeDetail();
@@ -1264,9 +1278,9 @@ document.addEventListener('input',e=>{if(e.target.id==='tadjmin'&&tAdj!=null){co
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&detailRef){closeDetail();return}if((e.key==='Enter'||e.key===' ')&&e.target.dataset?.detail&&e.target.classList.contains('readable')){e.preventDefault();openDetail(e.target.dataset.dsid,e.target.dataset.detail);return}if(e.key!=='Enter')return;if(e.target.id==='tadjmin'&&tAdj!=null){e.preventDefault();timerAdjSave();return}if(e.target.id==='smin'&&splitEdit){e.preventDefault();splitCustom(splitEdit.sign)}else if(e.target.id==='spct'&&splitPctEdit){e.preventDefault();splitPct()}});
 document.addEventListener('change',e=>{
   const el=e.target;
-  if('exsub' in el.dataset){exD.min=$('#ex-min')?.value||exD.min;exD.sid=el.value;exPick(firstPending(findS(el.value)));return renderExtra()}
-  if(el.dataset.extog){exD.min=$('#ex-min')?.value||exD.min;const id=el.dataset.extog;if(el.checked){exD.order=false;if(!exD.sel.includes(id))exD.sel.push(id)}else exD.sel=exD.sel.filter(x=>x!==id);if(!exD.sel.length)exD.order=true;exAuto();return renderExtra()}
-  if('exorder' in el.dataset){exD.min=$('#ex-min')?.value||exD.min;if(el.checked){exD.order=true;exD.sel=[]}else exPick(firstPending(findS(exD.sid)));return renderExtra()}
+  if('exsub' in el.dataset){exD.min=$('#ex-min')?.value||exD.min;exD.sid=el.value;exD.sel=[];exD.order=false;exD.alloc={};return renderExtra()}
+  if(el.dataset.extog){exD.min=$('#ex-min')?.value||exD.min;const id=el.dataset.extog;if(el.checked){exD.order=false;if(!exD.sel.includes(id))exD.sel.push(id)}else exD.sel=exD.sel.filter(x=>x!==id);exAuto();return renderExtra()}
+  if('exorder' in el.dataset){exD.min=$('#ex-min')?.value||exD.min;if(el.checked){exD.order=true;exD.sel=[]}else exD.order=false;return renderExtra()}
   if('dayend' in el.dataset){state.settings.dayEnd=+el.value;fixFutureLogs();save();render();toast('El día de estudio termina a las '+String(+el.value).padStart(2,'0')+':00');return}
   if('tz' in el.dataset){state.settings.tz=el.value;save();render();toast('Hora de la app: '+nowParts().hm);return}
   if('start' in el.dataset){state.settings.start=el.value||'09:00';save();render();return}
