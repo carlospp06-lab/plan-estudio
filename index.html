@@ -627,7 +627,7 @@ function splitButton(d,items){
    Los datos viven en este dispositivo (localStorage), separados del código de la app.
    Al actualizar la app solo cambia el código: los datos se leen igual y, si el formato
    cambia, migrate() los convierte. Antes de migrar se guarda una copia intacta. */
-const APP_VERSION='1.28.2';
+const APP_VERSION='1.28.3';
 const SCHEMA=1;
 const KEY='plan-estudio';
 let saveTimer=null;
@@ -1112,6 +1112,10 @@ function renderSheet(){
   ${s.analysis?'<span class="muted" style="font-size:.85rem">Ordenados en el orden en que conviene estudiarlos.</span>':''}
   ${s.topics.length?`<div class="row muted" style="font-size:.75rem;justify-content:flex-end;gap:4px"><span>Horas estimadas</span></div>`:''}
   ${s.topics.map(t=>`<div class="topic"><input type="checkbox" data-tdone="${t.id}" ${(+t.studied||0)>=(+t.hours||0)&&t.hours>0?'checked':''} aria-label="Concepto terminado"><div class="nm tx">${tx(t.name)}${t.kind||t.importance?`<div class="row" style="gap:6px;margin-top:4px">${kindChip(t)}${impDots(t)}</div>`:''}${t.freq?`<small class="tx">En exámenes: ${tx(t.freq)}</small>`:''}${t.focus?`<details><summary>Qué dominar</summary><div class="readable" role="button" tabindex="0" data-detail="${t.id}" data-dsid="${s.id}"><p class="tx">${tx(t.focus)}</p>${t.where?`<p class="where tx">Apuntes: ${tx(t.where)}</p>`:''}<span class="readhint">Toca para leerlo en grande ↗</span></div></details>`:''}${(()=>{const H=+t.hours||0,St=Math.min(+t.studied||0,H);if(H>0&&H-St<0.01)return `<small style="color:var(--ok);font-weight:700">✓ Terminado</small>`;return `<div class="tprog"><div class="bar" aria-hidden="true"><span style="width:${H?St/H*100:0}%;background:${s.color}"></span></div><small><span class="num">${fmtH(St)}</span> estudiadas de <span class="num">${fmtH(H)}</span> · quedan <span class="num">${fmtH(H-St)}</span></small></div>`})()}${t.later&&t.studied<t.hours?`<div class="row" style="gap:6px;margin-top:4px"><span class="chip">Pospuesto al final · 2ª vuelta</span><button class="ghost" data-tlater="${t.id}" style="min-height:32px;padding:2px 4px;font-size:.85rem;text-decoration:underline">Devolver a su sitio</button></div>`:!t.later&&(+t.hours||0)-(+t.studied||0)>0.01?`<button class="ghost" data-tlaterset="${t.id}" style="align-self:flex-start;justify-content:flex-start;text-align:left;min-height:32px;padding:2px 0;margin-top:2px;font-size:.85rem;text-decoration:underline;color:var(--muted)">Dejar para el final (2ª vuelta)</button>`:''}</div><input id="th-${t.id}" type="number" min="0.5" step="0.5" value="${t.hours}" data-th="${t.id}" aria-label="Horas para ${esc(plainTx(t.name))}"><button class="ghost" data-tdel="${t.id}" aria-label="Quitar tema">✕</button></div>`).join('')||'<span class="muted">Todavía no hay temas.</span>'}
+  ${s.topics.length?(()=>{const R=Math.max(1,Math.round(topicTotal(s)*0.15*2)/2),St=Math.min(+s.reviewStudied||0,R);return `<div class="stack" style="gap:6px;border-top:1px solid var(--line);padding-top:10px;margin-top:4px"><div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><strong>Repaso general</strong>${s.noReview?'':`<span class="num muted">${fmtH(R)}</span>`}</div>
+    <span class="muted" style="font-size:.85rem">Automático: la app añade un 15 % del temario para repasar todo al final, después del último concepto.</span>
+    ${s.noReview?`<span class="muted" style="font-size:.9rem">Quitado: esta asignatura no tiene repaso general.</span><button class="ghost" data-revon style="align-self:flex-start;min-height:32px;padding:2px 0;text-decoration:underline">Añadir el repaso general</button>`
+    :`${R-St<0.01?`<small style="color:var(--ok);font-weight:700">✓ Terminado</small>`:`<div class="tprog"><div class="bar" aria-hidden="true"><span style="width:${St/R*100}%;background:${s.color}"></span></div><small><span class="num">${fmtH(St)}</span> estudiadas de <span class="num">${fmtH(R)}</span> · quedan <span class="num">${fmtH(R-St)}</span></small></div>`}<button class="ghost" data-revoff style="align-self:flex-start;min-height:32px;padding:2px 0;text-decoration:underline">Quitar el repaso general</button>`}</div>`})():''}
   <label class="f" for="newtopics">Añadir temas <span class="muted" style="font-weight:400">uno por línea, o pega el índice del temario tal cual</span></label>
   <textarea id="newtopics" placeholder="Tema 1. Semiconductores&#10;Tema 2. El diodo&#10;Tema 3. Transistor BJT">${esc(draft)}</textarea>
   <div class="row"><button data-addtopics>Añadir tal cual</button><button class="mark" data-ai>Dividir y estimar horas</button></div>
@@ -1264,6 +1268,8 @@ document.addEventListener('click',e=>{
   if('prioauto' in ds){s.priorityAuto=true;save();return renderSheet()}
   if(ds.color){s.color=ds.color;save();return renderSheet()}
   if(ds.muundo!=null){uncompleteUnit(+ds.muundo);return renderSheet()}
+  if('revoff' in ds){s.noReview=true;save();toast('Repaso general quitado');return renderSheet()}
+  if('revon' in ds){delete s.noReview;save();toast('Repaso general añadido');return renderSheet()}
   if(ds.tlaterset){const t=s.topics.find(x=>x.id===ds.tlaterset);if(t)t.later=Date.now();save();toast('Pasa al final: vuelve cuando acabes los demás');return renderSheet()}
   if(ds.tlater){const t=s.topics.find(x=>x.id===ds.tlater);if(t)delete t.later;save();toast('Concepto devuelto a su sitio');return renderSheet()}
   if(ds.tdel){s.topics=s.topics.filter(t=>t.id!==ds.tdel);save();return renderSheet()}
